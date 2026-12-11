@@ -216,6 +216,8 @@ export const VENUES = [
    say: "Binance's own practice account. Fake money, real prices."},
   {k: "binance-live", mark: "BN", name: "Binance live", kind: "ccxt", exchange: "binanceusdm", testnet: false,
    say: "Real money. Orders spend your actual funds."},
+  {k: "phoenix", mark: "PX", name: "Phoenix", kind: "phoenix", exchange: "phoenix", testnet: false,
+   say: "Real money, your own account on Solana. Trades with a key that cannot withdraw."},
 ];
 export const venueOf = c => VENUES.find(v => v.exchange === (c.exchange || c.adapter) && v.testnet === !!c.testnet);
 /* Plain words lead and the jargon follows quietly, so each block asks one thing and says
@@ -227,12 +229,17 @@ export function formHTML(){
   const q = (title, help, body, say) => `<section class="cxq"><h4>${title}</h4>${help ? `<p class="help">${help}</p>` : ""}${body}${say || ""}</section>`;
   const say = (t, warn) => `<p class="cxsay ${warn ? "warn" : ""}">${t}</p>`;
 
+  const px = v && v.kind === "phoenix";
   const keyHelp = v && v.kind === "fortell"
     ? `Fortell gives you one key. <a class="link" href="https://fortell.finance/developers/authentication" target="_blank" rel="noopener">Create it here</a>.`
+    : px ? `Never your main wallet's key: it can withdraw, and is refused. Make a separate trading wallet, set it as your account's <a class="link" href="https://docs.phoenix.trade/sdk/accounts#set-position-authority" target="_blank" rel="noopener">position authority</a> (it can trade but not withdraw), and send it a little SOL for fees.`
     : `Make a <b>trade-only</b> key with withdrawals disabled. Type it here, never into the chat.`;
+  const row = (id, ff, label, type, auto) => `<div class="cxrow"><label for="${id}">${label}</label><input class="in" id="${id}" data-ff="${ff}" type="${type}" autocomplete="${auto}" spellcheck="false"></div>`;
   const keys = q("Its keys", keyHelp,
-    `<div class="cxrow"><label for="ff-key">API key</label><input class="in" id="ff-key" data-ff="api_key" type="password" autocomplete="off" spellcheck="false"></div>` +
-    (v && v.kind === "fortell" ? "" : `<div class="cxrow"><label for="ff-sec">Secret</label><input class="in" id="ff-sec" data-ff="secret" type="password" autocomplete="new-password" spellcheck="false"></div>`),
+    px ? row("ff-key", "api_key", "Wallet address", "text", "off") + row("ff-sec", "secret", "Trading key", "password", "new-password")
+      + row("ff-rpc", "password", "Solana RPC (optional)", "password", "off")
+    : row("ff-key", "api_key", "API key", "password", "off") +
+    (v && v.kind === "fortell" ? "" : row("ff-sec", "secret", "Secret", "password", "new-password")),
     say(`Stored in ${esc(tr.keys_stored_in || "a private store")} on this computer. Claude never sees them.`));
 
   const floor = q("Stop everything after losing", "Once this account is down by that much, every position closes and nothing new is placed until you change it.",
@@ -445,12 +452,14 @@ export async function submitConnection(){
     : !(Number(f.floor) > 0) ? "Set the most you are willing to lose on this account."
     : f.kind === "ccxt" && !f.api_key.trim() ? "Enter your API key."
     : f.kind === "ccxt" && !(x && x.no_secret) && !f.secret.trim() ? "Enter both the API key and the API secret."
-    : f.kind === "ccxt" && x && x.needs_password && !f.password ? `${x.name} also needs the passphrase you set for this key.` : "";
+    : f.kind === "ccxt" && x && x.needs_password && !f.password ? `${x.name} also needs the passphrase you set for this key.`
+    : f.kind === "phoenix" && !(f.api_key.trim() && f.secret.trim()) ? "Enter your wallet address and the trading key." : "";
   if (bad){ T.formMsg = {ok: false, text: bad}; paint(); return; }
   const body = {name, max_total_loss_usd: Number(f.floor),
     kind: (x && x.kind) || f.kind, testnet: f.kind === "ccxt" ? !!f.testnet : false, leverage: lev, margin_mode: f.margin_mode, api_key: f.api_key.trim(), secret: f.secret.trim()};
-  if (f.kind === "ccxt") body.exchange = f.exchange; else body.adapter = f.adapter;
+  if (f.kind === "local") body.adapter = f.adapter; else body.exchange = f.exchange;   // a native venue is found again by it
   if (x && x.needs_password) body.password = f.password;
+  else if (f.kind === "phoenix" && f.password.trim()) body.password = f.password.trim();   // an RPC of your own
   T.formBusy = true; T.formMsg = null; paint();
   try {
     const j = await post("/api/connections/add", body);

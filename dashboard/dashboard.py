@@ -147,7 +147,7 @@ _candle_cache: Dict[Tuple[str, str], Tuple[float, List[dict]]] = {}
 #: another venue's: a stop is an absolute price, and the venue you trade on is the one that
 #: has to fill it.
 VENUE_SOURCE = {"fortell": "fortell", "binance": "binance", "binanceusdm": "binance",
-                "hyperliquid": "hyperliquid"}
+                "hyperliquid": "hyperliquid", "phoenix": "phoenix"}
 
 
 def venue_source(entry: Optional[Dict]) -> Optional[str]:

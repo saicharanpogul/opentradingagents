@@ -107,6 +107,25 @@ Say plainly: an evaluation is paper money with real simulated fills, so this is 
 possible way to see the whole thing work. But the drawdown rail is real, and fees alone can
 end a run - a strategy trading several times a day burns it without a single bad call.
 
+### Phoenix (the user's own account, real money)
+
+This is Phoenix directly, not Fortell: real USDC on Solana. Orders are signed on this
+computer by a **trading wallet** that can trade but cannot withdraw. The connect form refuses
+the main wallet's key, because that one can withdraw.
+
+1. **One-time, outside the dashboard**: make a fresh Solana wallet for trading. From the main
+   wallet, set it as the Phoenix account's **position authority** (the `DelegateTrader`
+   instruction: https://docs.phoenix.trade/sdk/accounts#set-position-authority). Send the
+   trading wallet about 0.02 SOL for network fees.
+2. **In the dashboard**: Trading -> Connect exchange -> **Phoenix**. **Wallet address** is the
+   main wallet's public address. **Trading key** is the trading wallet's secret key. Leave
+   **Solana RPC** empty unless they have their own.
+3. Positions are always **isolated**: each one is funded from the cross account when it opens.
+4. Set the floor, then **Connect & test**. It reads the balance and the fee wallet's SOL.
+
+Say plainly: this is real money, and a leaked trading key cannot withdraw but can still
+place bad trades. Start with a very small size.
+
 ### Binance, Bybit, OKX or any CCXT exchange
 
 1. **In the dashboard**: Trading -> Connect exchange -> pick it. First use installs exchange
@@ -202,7 +221,7 @@ If a command failed or you could not check, say exactly that instead.
 
 A `stop` is an absolute price, so the venue that has to fill it is the venue whose candles
 the strategy should be reading. Once a strategy is set to trade on a connection whose
-exchange also publishes candles (Fortell today), opentradingagents switches that strategy's data
+exchange also publishes candles (Fortell, Phoenix), opentradingagents switches that strategy's data
 to it automatically — the dashboard card shows "prices from <source>".
 
 A strategy that pins `data:` in strategy.md keeps it, because the author chose it, but the

@@ -23,6 +23,13 @@ NATIVE_EXCHANGES = [{
     "stop_orders": True, "needs_password": False,
     "note": "Paper evaluation account with real Phoenix fills. Funded accounts need you to "
             "sign every order in your wallet, so they cannot be traded automatically.",
+}, {
+    "id": "phoenix", "kind": "phoenix", "name": "Phoenix",
+    "testnet": False, "fixed_testnet": True, "no_secret": False,
+    "practice": None, "practice_name": None,
+    "stop_orders": True, "needs_password": False,
+    "note": "Real money, your own Phoenix account on Solana. Trades with a separate trading "
+            "wallet set as the account's position authority, which cannot withdraw.",
 }]
 
 
@@ -135,6 +142,9 @@ def build(connection: Dict, secret: Dict[str, str]) -> BaseAdapter:
     if kind == "fortell":
         from .fortell import Adapter as FortellAdapter
         return FortellAdapter(connection, secret)
+    if kind == "phoenix":
+        from .phoenix import Adapter as PhoenixAdapter
+        return PhoenixAdapter(connection, secret)
     if kind == "fake":  # used by the tests only
         from .fake import FakeAdapter
         return FakeAdapter(connection, secret)
