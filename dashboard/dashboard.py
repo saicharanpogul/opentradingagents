@@ -27,6 +27,7 @@ from typing import Dict, List, Optional, Tuple
 
 from . import (backtest, data, deployments, library, paper, signals, spec,
                state, trader)
+from .providers import hyperliquid
 from .wsclient import WebSocket
 
 HTML = Path(__file__).with_name("dashboard.html")
@@ -158,6 +159,8 @@ def venue_source(entry: Optional[Dict]) -> Optional[str]:
     conn = state.read_json(trader.CONNECTIONS, {}).get(settings["connection"])
     if not conn:
         return None
+    if conn.get("dex"):   # a Hyperliquid connection that trades one HIP-3 dex, e.g. xyz = tradexyz
+        return next((src for src, dex in hyperliquid.DEXES.items() if dex == conn["dex"]), None)
     return VENUE_SOURCE.get(conn.get("kind")) or VENUE_SOURCE.get(conn.get("exchange") or "")
 
 
@@ -820,7 +823,8 @@ class _Handler(BaseHTTPRequestHandler):
             elif u.path == "/api/deactivate":
                 deployments.discard(body["strategy"], body["symbol"])
             elif u.path == "/api/connections/add":
-                secret = {k: body[k] for k in ("api_key", "secret", "password") if body.get(k)}
+                secret = {k: body[k] for k in ("api_key", "secret", "password", "wallet_address", "private_key")
+                          if body.get(k)}
                 res = T.add_connection(body.get("name", ""), body, secret)
                 floor = body.get("max_total_loss_usd")
                 if floor is not None:   # chosen while connecting: the only moment the size is known

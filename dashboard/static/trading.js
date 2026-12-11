@@ -10,7 +10,7 @@ import {S, active, byId, fmtClock, fmtDT, fmtDay, fmtP, fmtUsd, fmtUsdS, human, 
 /* ── trading ────────────────────────────── */
 export const T = {
   ex: null, exBusy: false, exAt: 0,
-  form: {kind: "ccxt", name: "", nameAuto: true, exchange: "", q: "", testnet: true, leverage: "1", margin_mode: "isolated", adapter: "", api_key: "", secret: "", password: "", floor: "", adv: false},
+  form: {kind: "ccxt", name: "", nameAuto: true, exchange: "", q: "", testnet: true, leverage: "1", margin_mode: "isolated", adapter: "", dex: "", api_key: "", secret: "", password: "", wallet_address: "", private_key: "", floor: "", adv: false},
   formBusy: false, formMsg: null, installReq: false, installErr: "",
   connBusy: {}, connMsg: {}, setBusy: null, setErr: {}, apprBusy: {}, decided: new Set(), killBusy: false,
   dialog: null, notices: [], nid: 0, sub: "overview", formOpen: null, actFilter: "all", actShow: 50,
@@ -216,22 +216,36 @@ export const VENUES = [
    say: "Binance's own practice account. Fake money, real prices."},
   {k: "binance-live", mark: "BN", name: "Binance live", kind: "ccxt", exchange: "binanceusdm", testnet: false,
    say: "Real money. Orders spend your actual funds."},
+  {k: "hyperliquid-testnet", mark: "HL", name: "Hyperliquid testnet", kind: "ccxt", exchange: "hyperliquid", wallet: true, testnet: true,
+   say: "Hyperliquid's practice network. Fake money, real order books."},
+  {k: "hyperliquid-live", mark: "HL", name: "Hyperliquid live", kind: "ccxt", exchange: "hyperliquid", wallet: true, testnet: false,
+   say: "Real money. Orders spend your actual funds."},
+  {k: "tradexyz-testnet", mark: "XYZ", name: "trade.xyz testnet", kind: "ccxt", exchange: "hyperliquid", dex: "xyz", wallet: true, testnet: true,
+   say: "Stocks, indices and commodities on Hyperliquid's practice network. Fake money."},
+  {k: "tradexyz-live", mark: "XYZ", name: "trade.xyz live", kind: "ccxt", exchange: "hyperliquid", dex: "xyz", wallet: true, testnet: false,
+   say: "Real money. Stocks, indices and commodities on Hyperliquid, with margin kept apart from its other perps."},
 ];
-export const venueOf = c => VENUES.find(v => v.exchange === (c.exchange || c.adapter) && v.testnet === !!c.testnet);
+export const venueOf = c => VENUES.find(v => v.exchange === (c.exchange || c.adapter) && v.testnet === !!c.testnet && (v.dex || "") === (c.dex || ""));
 /* Plain words lead and the jargon follows quietly, so each block asks one thing and says
    what it costs. Leverage, margin and the label have safe defaults and live behind "more". */
 export function formHTML(){
   const f = T.form, tr = trading(), locals = tr.local_adapters || (T.ex && T.ex.local_adapters) || [];
-  const v = VENUES.find(x => x.kind === f.kind && x.exchange === f.exchange && x.testnet === !!f.testnet);
+  const v = VENUES.find(x => x.kind === f.kind && x.exchange === f.exchange && x.testnet === !!f.testnet && (x.dex || "") === (f.dex || ""));
   const lev = Number(f.leverage) || 1, real = v && !v.testnet;
   const q = (title, help, body, say) => `<section class="cxq"><h4>${title}</h4>${help ? `<p class="help">${help}</p>` : ""}${body}${say || ""}</section>`;
   const say = (t, warn) => `<p class="cxsay ${warn ? "warn" : ""}">${t}</p>`;
 
+  const wallet = !!(v && v.wallet);   // signs with a wallet key: an address plus an API wallet's private key
   const keyHelp = v && v.kind === "fortell"
     ? `Fortell gives you one key. <a class="link" href="https://fortell.finance/developers/authentication" target="_blank" rel="noopener">Create it here</a>.`
+    : wallet
+    ? `Use an <b>API wallet</b>: it can trade but cannot withdraw. <a class="link" href="https://app.hyperliquid${v.testnet ? "-testnet" : ""}.xyz/API" target="_blank" rel="noopener">Create one here</a>, then paste its private key. Never your wallet's own key.`
     : `Make a <b>trade-only</b> key with withdrawals disabled. Type it here, never into the chat.`;
   const keys = q("Its keys", keyHelp,
-    `<div class="cxrow"><label for="ff-key">API key</label><input class="in" id="ff-key" data-ff="api_key" type="password" autocomplete="off" spellcheck="false"></div>` +
+    wallet
+    ? `<div class="cxrow"><label for="ff-wal">Wallet address</label><input class="in" id="ff-wal" data-ff="wallet_address" placeholder="0x…" autocomplete="off" spellcheck="false"></div>` +
+      `<div class="cxrow"><label for="ff-pk">API wallet private key</label><input class="in" id="ff-pk" data-ff="private_key" type="password" autocomplete="new-password" spellcheck="false"></div>`
+    : `<div class="cxrow"><label for="ff-key">API key</label><input class="in" id="ff-key" data-ff="api_key" type="password" autocomplete="off" spellcheck="false"></div>` +
     (v && v.kind === "fortell" ? "" : `<div class="cxrow"><label for="ff-sec">Secret</label><input class="in" id="ff-sec" data-ff="secret" type="password" autocomplete="new-password" spellcheck="false"></div>`),
     say(`Stored in ${esc(tr.keys_stored_in || "a private store")} on this computer. Claude never sees them.`));
 
@@ -256,7 +270,7 @@ export function formHTML(){
 /* The whole flow lives in one overlay: the page behind it is the answer, not a step. */
 export function connectModalHTML(){
   const f = T.form, cc = ccxtState();
-  const v = VENUES.find(x => x.kind === f.kind && x.exchange === f.exchange && x.testnet === !!f.testnet);
+  const v = VENUES.find(x => x.kind === f.kind && x.exchange === f.exchange && x.testnet === !!f.testnet && (x.dex || "") === (f.dex || ""));
   const needsCcxt = f.kind === "ccxt" && !cc.installed;
   const body = needsCcxt
     ? `<section class="cxq"><h4>One-time setup</h4>
@@ -435,27 +449,32 @@ export function autoName(){
   const f = T.form, xa = exList().find(e => e.id === f.exchange);
   if (!f.nameAuto) return;
   const suffix = f.testnet && !(xa && xa.fixed_testnet) ? "-testnet" : "";   // a venue with one account kind needs no suffix
-  const v = VENUES.find(x => x.kind === f.kind && x.exchange === f.exchange && x.testnet === !!f.testnet);
+  const v = VENUES.find(x => x.kind === f.kind && x.exchange === f.exchange && x.testnet === !!f.testnet && (x.dex || "") === (f.dex || ""));
   f.name = f.kind === "local" ? f.adapter : v ? v.k : f.exchange ? `${f.exchange}${suffix}` : "";
 }
 export async function submitConnection(){
   const f = T.form, x = exList().find(e => e.id === f.exchange), name = f.name.trim(), lev = Number(f.leverage);
-  const picked = VENUES.some(v => v.kind === f.kind && v.exchange === f.exchange && v.testnet === !!f.testnet) || f.kind === "local";
+  const vw = VENUES.find(v => v.kind === f.kind && v.exchange === f.exchange && v.testnet === !!f.testnet && (v.dex || "") === (f.dex || "")), wallet = !!(vw && vw.wallet);
+  const picked = !!vw || f.kind === "local";
   const bad = !picked ? "Choose a broker first." : !name ? "Give the connection a name." : !(lev >= 1) ? "Leverage must be 1 or more."
     : !(Number(f.floor) > 0) ? "Set the most you are willing to lose on this account."
-    : f.kind === "ccxt" && !f.api_key.trim() ? "Enter your API key."
-    : f.kind === "ccxt" && !(x && x.no_secret) && !f.secret.trim() ? "Enter both the API key and the API secret."
+    : wallet && !/^0x[0-9a-fA-F]{40}$/.test(f.wallet_address.trim()) ? "Enter your wallet address: 0x followed by 40 characters."
+    : wallet && !f.private_key.trim() ? "Enter the private key of an API wallet."
+    : f.kind === "ccxt" && !wallet && !f.api_key.trim() ? "Enter your API key."
+    : f.kind === "ccxt" && !wallet && !(x && x.no_secret) && !f.secret.trim() ? "Enter both the API key and the API secret."
     : f.kind === "ccxt" && x && x.needs_password && !f.password ? `${x.name} also needs the passphrase you set for this key.` : "";
   if (bad){ T.formMsg = {ok: false, text: bad}; paint(); return; }
   const body = {name, max_total_loss_usd: Number(f.floor),
     kind: (x && x.kind) || f.kind, testnet: f.kind === "ccxt" ? !!f.testnet : false, leverage: lev, margin_mode: f.margin_mode, api_key: f.api_key.trim(), secret: f.secret.trim()};
   if (f.kind === "ccxt") body.exchange = f.exchange; else body.adapter = f.adapter;
+  if (f.dex) body.dex = f.dex;
+  if (wallet) Object.assign(body, {api_key: "", secret: "", wallet_address: f.wallet_address.trim(), private_key: f.private_key.trim()});
   if (x && x.needs_password) body.password = f.password;
   T.formBusy = true; T.formMsg = null; paint();
   try {
     const j = await post("/api/connections/add", body);
     T.formMsg = {ok: true, text: `Connected to ${j.exchange || name}${j.testnet ? " testnet" : ""}.${isNum(j.balance) ? ` Balance: ${j.balance.toLocaleString("en-US", {maximumFractionDigits: 2})} ${j.currency || ""}.` : ""}`};
-    Object.assign(f, {name: "", nameAuto: true, exchange: "", q: "", testnet: true, leverage: "1", margin_mode: "isolated", adapter: "", api_key: "", secret: "", password: "", floor: ""});
+    Object.assign(f, {name: "", nameAuto: true, exchange: "", q: "", testnet: true, leverage: "1", margin_mode: "isolated", adapter: "", dex: "", api_key: "", secret: "", password: "", wallet_address: "", private_key: "", floor: ""});
     T.formOpen = false;
   } catch (e){ T.formMsg = {ok: false, text: `Not connected. ${e.message}`}; }
   T.formBusy = false; await loadState(); paint();
@@ -495,16 +514,16 @@ document.addEventListener("click", e => {
   if (a === "ex-reload") return void loadExchanges(true);
   if (a === "connect-venue"){
     const v = VENUES.find(x => x.k === t.dataset.v);
-    if (v){ Object.assign(f, {kind: v.kind, exchange: v.exchange, testnet: v.testnet, adapter: "", q: "", adv: false}); autoName(); }
+    if (v){ Object.assign(f, {kind: v.kind, exchange: v.exchange, dex: v.dex || "", testnet: v.testnet, adapter: "", q: "", adv: false}); autoName(); }
     T.formMsg = null; T.formOpen = true; paint(); return;
   }
   if (a === "cx-bg"){ if (e.target !== t) return; T.formOpen = false; T.formMsg = null; paint(); return; }
   if (a === "adv"){ return; }   // <details> keeps its own state; the next paint reads it
   if (a === "lev"){ f.leverage = t.dataset.v; }
-  else if (a === "venue"){ const v = VENUES.find(x => x.k === t.dataset.v); if (v){ Object.assign(f, {kind: v.kind, exchange: v.exchange, testnet: v.testnet, adapter: "", q: ""}); T.formMsg = null; autoName(); } }
+  else if (a === "venue"){ const v = VENUES.find(x => x.k === t.dataset.v); if (v){ Object.assign(f, {kind: v.kind, exchange: v.exchange, dex: v.dex || "", testnet: v.testnet, adapter: "", q: ""}); T.formMsg = null; autoName(); } }
   else if (a === "kind"){ f.kind = t.dataset.v; T.formMsg = null; autoName(); }
   else if (a === "adapter"){ f.kind = "local"; f.adapter = t.dataset.v; autoName(); }
-  else if (a === "ex"){ const x = exList().find(v => v.id === t.dataset.k); f.exchange = t.dataset.k; f.q = ""; f.testnet = !!(x && x.testnet); T.formMsg = null; autoName(); }
+  else if (a === "ex"){ const x = exList().find(v => v.id === t.dataset.k); f.exchange = t.dataset.k; f.dex = ""; f.q = ""; f.testnet = !!(x && x.testnet); T.formMsg = null; autoName(); }
   else if (a === "ex-clear"){ f.exchange = ""; autoName(); }
   else if (a === "testnet"){ f.testnet = !f.testnet; autoName(); }
   else if (a === "margin"){ f.margin_mode = t.dataset.v; }

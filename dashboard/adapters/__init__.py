@@ -119,6 +119,9 @@ def local_adapters() -> List[str]:
 def build(connection: Dict, secret: Dict[str, str]) -> BaseAdapter:
     kind = connection.get("kind", "ccxt")
     if kind == "ccxt":
+        if connection.get("exchange") == "hyperliquid":  # wallet keys, one dex per connection
+            from .hyperliquid import HyperliquidAdapter
+            return HyperliquidAdapter(connection, secret)
         from .ccxt_connector import CCXTAdapter
         return CCXTAdapter(connection, secret)
     if kind == "local":

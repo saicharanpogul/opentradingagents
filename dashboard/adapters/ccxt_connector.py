@@ -92,6 +92,13 @@ def futures_exchanges():
 
 
 class CCXTAdapter(BaseAdapter):
+    #: Some venues have no true market order. On Hyperliquid CCXT sends an immediate-or-cancel
+    #: limit at the given price plus its default slippage, so a "market" order needs a price.
+    MARKET_ORDERS_NEED_PRICE = False
+    #: Ways of listing open orders, normal and then conditional. A venue that lists both in
+    #: one answer needs only the first.
+    CLEANUP_PASSES = ({}, {"trigger": True})
+
     def __init__(self, connection: Dict, secret: Dict[str, str]):
         super().__init__(connection, secret)
         ccxt = _import_ccxt()
@@ -102,6 +109,10 @@ class CCXTAdapter(BaseAdapter):
                "options": {"defaultType": "swap"}}
         if secret.get("password"):
             cfg["password"] = secret["password"]
+        # On-chain venues sign with a wallet key instead of an API key and secret
+        for ours, theirs in (("wallet_address", "walletAddress"), ("private_key", "privateKey")):
+            if secret.get(ours):
+                cfg[theirs] = secret[ours]
         self.ex = cls(cfg)
         self.label = getattr(self.ex, "name", connection["exchange"])
         if connection.get("testnet"):  # "testnet" = any fake-money practice environment
@@ -214,15 +225,36 @@ class CCXTAdapter(BaseAdapter):
             return 0.0
         return contracts * float(m.get("contractSize") or 1)
 
+    def _px(self, price: Optional[float]) -> Optional[float]:
+        """The price to send with a market order: none, unless this venue needs one."""
+        return price if self.MARKET_ORDERS_NEED_PRICE else None
+
+    def _set_margin(self, u: str, leverage: float, margin_mode: str) -> list:
+        """Set margin mode and leverage for market ``u``. Returns warnings, never raises:
+        "already set" and "not supported" are common, and neither should stop a trade."""
+        warnings = []
+        for what, fn, args in (("margin mode", self.ex.set_margin_mode, (margin_mode, u)),
+                               ("leverage", self.ex.set_leverage, (leverage, u))):
+            try:
+                fn(*args)
+            except Exception as e:  # noqa: BLE001 - often "already set" or unsupported; keep going, but tell
+                warnings.append(f"could not set {what}: {e}")
+        return warnings
+
+    def _entry(self, u: str, side: str, amount: float, limit: float) -> Dict:
+        """Limit "immediate or cancel" entry order."""
+        return self._call("placing the entry order", self.ex.create_order, u, "limit", side,
+                          amount, limit, {"timeInForce": "IOC"})
+
     def cleanup(self, symbol: str) -> int:
         u = self._market(symbol)["symbol"]
-        for params in ({}, {"trigger": True}):  # normal orders, then conditional (stop/target) orders
+        for params in self.CLEANUP_PASSES:  # normal orders, then conditional (stop/target) orders
             try:
                 self.ex.cancel_all_orders(u, params=params)
             except Exception:  # noqa: BLE001 - not every exchange supports bulk cancel; fall back below
                 pass
         cancelled = 0
-        for params in ({}, {"trigger": True}):
+        for params in self.CLEANUP_PASSES:
             try:
                 left = self.ex.fetch_open_orders(u, params=params)
             except Exception:  # noqa: BLE001 - exchange cannot list this kind of order
@@ -245,20 +277,14 @@ class CCXTAdapter(BaseAdapter):
         warnings = []
         if self.position(symbol) is None:
             self.cleanup(symbol)  # never leave stale stops from an earlier trade around a new position
-        for what, fn, args in (("margin mode", self.ex.set_margin_mode, (margin_mode, u)),
-                               ("leverage", self.ex.set_leverage, (leverage, u))):
-            try:
-                fn(*args)
-            except Exception as e:  # noqa: BLE001 - often "already set" or unsupported; keep going, but tell
-                warnings.append(f"could not set {what}: {e}")
+        warnings += self._set_margin(u, leverage, margin_mode)
         amount = float(self.ex.amount_to_precision(u, self._contracts(m, qty)))
         buy = side == "long"
         # Limit "immediate or cancel": fills only at prices within max_slippage_pct of now, the rest is
         # cancelled at once. A market order on a thin book can fill far away from the price you saw.
         ref = self.price(symbol)
         limit = float(self.ex.price_to_precision(u, ref * (1 + (1 if buy else -1) * max_slippage_pct / 100)))
-        order = self._call("placing the entry order", self.ex.create_order, u, "limit", "buy" if buy else "sell",
-                           amount, limit, {"timeInForce": "IOC"})
+        order = self._entry(u, "buy" if buy else "sell", amount, limit)
         if order.get("filled") is None or order.get("status") not in ("closed", "canceled", "expired"):
             try:
                 order = self.ex.fetch_order(order["id"], u)
@@ -275,7 +301,7 @@ class CCXTAdapter(BaseAdapter):
         fill = float(fill)
         exit_side = "sell" if buy else "buy"
         try:
-            sl = self.ex.create_order(u, "market", exit_side, amount, None,
+            sl = self.ex.create_order(u, "market", exit_side, amount, self._px(stop),
                                       {"stopLossPrice": self.ex.price_to_precision(u, stop), "reduceOnly": True})
         except Exception as e:  # noqa: BLE001 - no stop on the exchange = not allowed: get out
             try:
@@ -285,7 +311,7 @@ class CCXTAdapter(BaseAdapter):
         tp_id = None
         if target is not None:
             try:
-                tp = self.ex.create_order(u, "market", exit_side, amount, None,
+                tp = self.ex.create_order(u, "market", exit_side, amount, self._px(target),
                                           {"takeProfitPrice": self.ex.price_to_precision(u, target), "reduceOnly": True})
                 tp_id = tp.get("id")
             except Exception as e:  # noqa: BLE001 - a missing target is not dangerous; report it
@@ -301,6 +327,7 @@ class CCXTAdapter(BaseAdapter):
             return {}
         amount = float(self.ex.amount_to_precision(m["symbol"], self._contracts(m, pos["qty"])))
         o = self._call("closing the position", self.ex.create_order, m["symbol"], "market",
-                       "sell" if pos["side"] == "long" else "buy", amount, None, {"reduceOnly": True})
+                       "sell" if pos["side"] == "long" else "buy", amount,
+                       self.price(symbol) if self.MARKET_ORDERS_NEED_PRICE else None, {"reduceOnly": True})
         return {"order_id": o.get("id"), "price": float(o.get("average") or o.get("price") or self.price(symbol)),
                 "qty": pos["qty"]}

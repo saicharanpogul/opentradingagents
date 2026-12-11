@@ -36,7 +36,7 @@ const T = {connBusy: {}, connMsg: {}, formMsg: null};
 
 const VENUES = JSON.parse(/VENUES = (\[[\s\S]*?\n\];)/.exec(src)[1].slice(0, -1)
   .replace(/(\w+):/g, '"$1":').replace(/,(\s*[\]}])/g, "$1"));
-const venueOf = c => VENUES.find(v => v.exchange === (c.exchange || c.adapter) && v.testnet === !!c.testnet);
+const venueOf = c => VENUES.find(v => v.exchange === (c.exchange || c.adapter) && v.testnet === !!c.testnet && (v.dex || "") === (c.dex || ""));
 const {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML} = new Function(
   "esc", "isNum", "fmtUsd", "fmtDay", "tsMs", "exName", "isLive", "T", "venueOf", "VENUES",
   `${lift("connRowHTML")}\n${lift("canDoHTML")}\n${lift("brokerRowHTML")}\n${lift("connectionsHTML")}\nreturn {connRowHTML, connectionsHTML, canDoHTML, brokerRowHTML};`
@@ -75,8 +75,8 @@ ok(connCardHTML(local, tr).includes("LIVE"), "a local adapter counts as real mon
 /* the floor is the one limit nobody should leave unset, so its absence has to show */
 ok(connCardHTML(real, tr).includes("$50"), "the loss floor is on the row");
 ok(/no loss floor/.test(connCardHTML(real, {limits: {}})), "an unset floor is called out");
-ok(VENUES.length === 3 && VENUES.every(v => /fortell|binanceusdm/.test(v.exchange)),
-   "only Fortell and Binance can be connected");
+ok(VENUES.length === 7 && VENUES.every(v => /^(fortell|binanceusdm|hyperliquid)$/.test(v.exchange)),
+   "only Fortell, Binance and Hyperliquid (with trade.xyz) can be connected");
 ok(canDoHTML().includes("Connect a broker"), "the page says Claude cannot connect a broker");
 
 /* the empty state is the only thing that explains the page when nothing is connected */
@@ -123,7 +123,28 @@ const fortell = formHTML();
 ok(!fortell.includes('data-ff="secret"'), "Fortell, which has one key, is not asked for a secret");
 ok(/fortell\.finance/.test(fortell), "and is pointed at its own key page");
 
-T.form = {...T.form, kind: "ccxt", exchange: "binanceusdm", testnet: true, floor: "", leverage: "25"};
+/* Hyperliquid signs with a wallet: the form must ask for what it really needs, by name */
+T.form = {...T.form, kind: "ccxt", exchange: "hyperliquid", dex: "", testnet: true};
+const hl = formHTML();
+ok(hl.includes('data-ff="wallet_address"') && hl.includes('data-ff="private_key"'),
+   "Hyperliquid asks for a wallet address and a private key");
+ok(!hl.includes('data-ff="api_key"') && !hl.includes('data-ff="secret"'), "and not for an API key and secret");
+ok(/API wallet/.test(hl) && /cannot withdraw/.test(hl), "and says the key must be an API wallet, which cannot withdraw");
+ok(hl.includes("hyperliquid-testnet.xyz"), "a testnet connection points at the testnet's API wallet page");
+T.form = {...T.form, dex: "xyz", testnet: false};
+ok(formHTML().includes('data-ff="private_key"'), "trade.xyz is Hyperliquid too, so it asks the same");
+ok(!formHTML().includes("hyperliquid-testnet.xyz"), "and a live one points at the live page");
+const xyzLive = {name: "tradexyz-live", exchange: "hyperliquid", dex: "xyz", kind: "ccxt", testnet: false, leverage: 1};
+const hlPaper = {name: "hyperliquid-testnet", exchange: "hyperliquid", kind: "ccxt", testnet: true, leverage: 1};
+ok(venueOf(xyzLive).k === "tradexyz-live" && venueOf(hlPaper).k === "hyperliquid-testnet",
+   "a trade.xyz connection is never mistaken for a plain Hyperliquid one");
+ok(connCardHTML(xyzLive, tr).includes("LIVE") && connCardHTML(hlPaper, tr).includes("Paper"),
+   "and its row says whether it spends real money");
+ok(!brokerRowHTML(VENUES.find(v => v.k === "tradexyz-live"), [xyzLive], tr).includes("connect-venue") &&
+   brokerRowHTML(VENUES.find(v => v.k === "hyperliquid-live"), [xyzLive], tr).includes("connect-venue"),
+   "connecting trade.xyz leaves Hyperliquid's own perps still on offer");
+
+T.form = {...T.form, kind: "ccxt", exchange: "binanceusdm", dex: "", testnet: true, floor: "", leverage: "25"};
 ok(/wipes out the whole position/.test(formHTML()), "25x leverage spells out what it costs");
 ok(/nobody should leave empty/.test(formHTML()), "an empty loss floor is pushed back on");
 

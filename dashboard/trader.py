@@ -54,9 +54,12 @@ class Trader:
         name = name.strip()
         if not name or not all(c.isalnum() or c in "-_ " for c in name):
             raise TradeError("give the connection a simple name (letters, numbers, spaces, - or _)")
+        dex = conn.get("dex")   # which of a venue's markets this connection trades (Hyperliquid's HIP-3 dexes)
         conn = {"kind": conn.get("kind", "ccxt"), "exchange": conn.get("exchange"), "adapter": conn.get("adapter"),
                 "testnet": bool(conn.get("testnet", True)), "leverage": float(conn.get("leverage") or 1),
                 "margin_mode": conn.get("margin_mode") or "isolated", "added_at": int(time.time())}
+        if dex:
+            conn["dex"] = str(dex)
         if conn["leverage"] < 1 or conn["leverage"] > 125:
             raise TradeError("leverage must be between 1 and 125")
         try:

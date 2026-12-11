@@ -119,6 +119,20 @@ end a run - a strategy trading several times a day burns it without a single bad
    cross margin lets one trade drain the whole balance.
 5. Set the floor, then **Connect & test**, then finish the questions in the chat.
 
+### Hyperliquid or trade.xyz
+
+trade.xyz lists US stocks, indices, commodities and FX as perps on Hyperliquid (`xyz:AAPL`).
+Each is its own row in the dashboard because each keeps its own margin: a strategy reading
+`tradexyz` prices trades on a trade.xyz connection, one reading `hyperliquid` on a Hyperliquid one.
+
+1. **At Hyperliquid**: More -> API -> create an **API wallet** and authorize it. It can trade
+   but cannot withdraw. Testnet and mainnet each need their own.
+2. **In the dashboard**: Connections -> the Hyperliquid or trade.xyz row (testnet first) ->
+   **Wallet address** (the account's) and **API wallet private key**. The account wallet's
+   own private key is refused, because it can withdraw.
+3. Leverage, margin and the floor as above, then **Connect & test**. A trade.xyz balance is
+   its own margin: if it shows 0, the user moves USDC to trade.xyz on Hyperliquid first.
+
 ### A broker CCXT does not cover
 
 Copy `dashboard/adapters/TEMPLATE.py` to `~/.opentradingagents/adapters/<name>.py` and
@@ -202,7 +216,7 @@ If a command failed or you could not check, say exactly that instead.
 
 A `stop` is an absolute price, so the venue that has to fill it is the venue whose candles
 the strategy should be reading. Once a strategy is set to trade on a connection whose
-exchange also publishes candles (Fortell today), opentradingagents switches that strategy's data
+exchange also publishes candles (Fortell, Binance, Hyperliquid, trade.xyz), opentradingagents switches that strategy's data
 to it automatically — the dashboard card shows "prices from <source>".
 
 A strategy that pins `data:` in strategy.md keeps it, because the author chose it, but the
