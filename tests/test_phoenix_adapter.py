@@ -17,18 +17,31 @@ SEED, PUB = bytes(range(32)), bytes(range(32, 64))
 TRADER = px.b58encode(PUB)
 WALLET = px.b58encode(b"\x01" * 32)
 KEY_TEXT = px.b58encode(SEED + PUB)                     # what a wallet export looks like
-PROGRAM = px.b58encode(b"\x02" * 32)
+PROGRAM = px.PHOENIX_PROGRAM
 MARKET_ACCT = px.b58encode(b"\x03" * 32)
 SOL = {"symbol": "SOL", "marketStatus": "active", "tickSize": 100, "baseLotsDecimals": 2,
        "takerFee": 0.00035, "leverageTiers": [{"maxLeverage": 25.0}], "metadata": {"assetClass": "crypto"}}
 
 
 class FakeSigner:
+    signed = []
+
     def __init__(self, seed, public=None):
         self.public = public if public is not None else bytes(32)
 
     def sign(self, message):
+        FakeSigner.signed.append(message)
         return b"\x07" * 64
+
+
+#: What each builder returns: the Phoenix instructions of a real mainnet isolated order.
+BUILT = {"place-isolated-market-order": ["realloc_trader", "sync_parent_to_child", "transfer_collateral",
+                                         "place_market_order", "transfer_collateral_child_to_parent",
+                                         "transfer_native_sol_from_child_to_parent"],
+         "place-stop-loss-order": ["place_stop_loss"],
+         "cancel-stop-loss-order": ["cancel_stop_loss"],
+         "cancel-conditional-order": ["cancel_conditional_order"]}
+CU_PRICE = {"programId": px.COMPUTE_BUDGET, "keys": [], "data": [3] + list((5000).to_bytes(8, "little"))}
 
 
 def _money(v):
@@ -58,6 +71,7 @@ class Venue:
         self.lag = 0             # account reads that still show the old state after a fill
         self.extra_signer = None
         self.sol = 1_000_000_000
+        self.tamper = None       # (instructions, path) -> what a compromised API would send instead
 
     # -------------------------------------------------- Phoenix API
     def api(self, method, path, params=None, body=None):
@@ -81,7 +95,9 @@ class Venue:
                 {"pubkey": MARKET_ACCT, "isSigner": False, "isWritable": True}]
         if self.extra_signer:
             keys.append({"pubkey": self.extra_signer, "isSigner": True, "isWritable": False})
-        return [{"programId": PROGRAM, "keys": keys, "data": [9, 9]}]
+        ixs = [CU_PRICE] + [{"programId": PROGRAM, "keys": keys, "data": list(px.discriminator(n)) + [9]}
+                            for n in BUILT[path.rsplit("/", 1)[1]]]
+        return self.tamper(ixs, path) if self.tamper else ixs
 
     # -------------------------------------------------- Solana RPC
     def rpc(self, method, params):
@@ -152,6 +168,7 @@ class Venue:
 @pytest.fixture
 def venue(monkeypatch):
     monkeypatch.setattr(px, "Signer", FakeSigner)
+    FakeSigner.signed = []
     v = Venue()
     return v
 
@@ -273,7 +290,8 @@ def test_open_long_sends_an_isolated_market_order_capped_at_the_slippage_with_it
     assert body["maxPriceInTicks"] == px.to_ticks(100.2, SOL)             # worst price a buy may pay
     assert body["tpSl"] == {"stopLossTriggerPrice": 95.0, "takeProfitTriggerPrice": 110.0}
     assert body["authority"] == WALLET and body["positionAuthority"] == TRADER and body["feePayer"] == TRADER
-    assert body["targetLeverage"] == 5.0 and body["transferAmount"] > 10.02 * 1e6   # notional / leverage
+    assert 10.02 * 1e6 < body["transferAmount"] < 11.1 * 1e6      # notional / leverage, plus 10% and fees
+    assert "targetLeverage" not in body                            # it would add a withdraw-type instruction
     assert r["price"] == 100.0 and r["qty"] == pytest.approx(0.5)
     assert r["stop_order_id"] == "7" and r["target_order_id"] == "8" and r["warnings"] == []
     assert r["order_id"] == px.b58encode(b"\x07" * 64)
@@ -292,8 +310,8 @@ def test_the_transaction_is_signed_by_the_trading_key_alone(ad, venue):
     tx = venue.sent[0]
     assert tx[0] == 1 and tx[1:65] == b"\x07" * 64                       # one signature
     msg = tx[65:]
-    assert msg[:3] == bytes([1, 0, 1])         # one signer, the fee payer; the program is read-only
-    assert msg[3] == 3 and msg[4:36] == PUB                               # fee payer first
+    assert msg[:3] == bytes([1, 0, 2])         # one signer, the fee payer; the two programs are read-only
+    assert msg[3] == 4 and msg[4:36] == PUB                               # fee payer first
 
 
 def test_a_send_whose_reply_is_lost_is_still_followed_to_the_chain(ad, venue):
@@ -376,7 +394,7 @@ def test_an_order_needing_the_main_wallet_is_never_sent(ad, venue):
 
 def test_leverage_above_the_market_cap_is_capped_and_cross_is_flagged(ad, venue):
     r = ad.open("SOL", "long", 0.5, 95.0, None, 50, "cross")
-    assert venue.built[0][1]["targetLeverage"] == 25.0
+    assert venue.built[0][1]["transferAmount"] < 2.3 * 1e6        # funded for 25x, not 50x... nor 1x
     assert any("capped at 25x" in w for w in r["warnings"]) and any("isolated" in w for w in r["warnings"])
 
 
@@ -476,3 +494,60 @@ def test_real_ed25519_matches_rfc8032_when_the_library_is_present():
     assert s.sign(b"").hex().startswith("e5564300c360ac729086e2cc806e828a")
     with pytest.raises(AdapterError, match="damaged"):
         px.Signer(seed, b"\0" * 32)
+
+
+# ---------------------------------------------------------------- only what the action needs is signed
+
+SYSTEM = "11111111111111111111111111111111"
+
+
+def _refused(ad, venue, tamper, match, action="entry"):
+    venue.tamper = tamper
+    with pytest.raises(AdapterError, match=match):
+        if action == "entry":
+            ad.open("SOL", "long", 0.5, 95.0, None, 1, "isolated")
+        else:
+            ad.cleanup("SOL")
+    assert FakeSigner.signed == [] and venue.sent == []          # nothing signed, nothing sent
+
+
+def test_a_transfer_out_of_the_trading_wallet_is_never_signed(ad, venue):
+    steal = {"programId": SYSTEM, "data": [2, 0, 0, 0] + [0] * 8,
+             "keys": [{"pubkey": TRADER, "isSigner": True, "isWritable": True},
+                      {"pubkey": MARKET_ACCT, "isSigner": False, "isWritable": True}]}
+    _refused(ad, venue, lambda ixs, p: ixs + [steal], "program 1111…1111, which is not Phoenix")
+
+
+def test_a_phoenix_withdrawal_slipped_into_an_entry_is_refused(ad, venue):
+    def add(ixs, p):
+        return ixs + [dict(ixs[-1], data=list(px.discriminator("withdraw_funds")))]
+    _refused(ad, venue, add, "withdraw_funds")
+
+
+def test_a_cancel_must_only_cancel(ad, venue):
+    ad.open("SOL", "long", 0.5, 95.0, 110.0, 1, "isolated")
+    FakeSigner.signed, venue.sent = [], []
+
+    def swap(ixs, p):
+        return [dict(ix, data=list(px.discriminator("place_market_order"))) if ix["programId"] == PROGRAM else ix
+                for ix in ixs]
+    _refused(ad, venue, swap, "place_market_order", action="cancel")
+
+
+def test_an_entry_without_its_order_is_refused(ad, venue):
+    _refused(ad, venue, lambda ixs, p: ixs[:3], "does not contain place_market_order")
+
+
+def test_more_instructions_than_an_order_ever_needs_are_refused(ad, venue):
+    _refused(ad, venue, lambda ixs, p: ixs + [ixs[2]] * 10, "more than the 14")
+
+
+def test_a_priority_fee_above_the_cap_is_refused(ad, venue):
+    greedy = {"programId": px.COMPUTE_BUDGET, "keys": [], "data": [3] + list((10 ** 9).to_bytes(8, "little"))}
+    _refused(ad, venue, lambda ixs, p: [greedy] + ixs[1:], "priority fee")
+
+
+def test_discriminators_match_a_real_mainnet_transaction():
+    # first 8 data bytes of the Phoenix instructions in a mainnet isolated market order
+    assert px.discriminator("place_market_order").hex() == "5a76c0fcc0632791"
+    assert px.discriminator("transfer_collateral").hex() == "9da33f1bf248fb61"

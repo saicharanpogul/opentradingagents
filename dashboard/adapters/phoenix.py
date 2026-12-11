@@ -206,6 +206,88 @@ def compile_message(payer: str, instructions: List[Dict], blockhash: str) -> byt
     return bytes(out)
 
 
+# ---------------------------------------------------------------------- what may be signed
+#
+# The trading key signs what Phoenix's API builds, so a compromised or buggy API must not be
+# able to slip in anything else, such as a System or Token transfer out of the trading wallet.
+# Each transaction is checked before it is signed: the programs it calls, which Phoenix
+# instructions those are, how many there are, and the priority fee it would pay.
+
+#: Phoenix Eternal, mainnet. Source: Rise SDK, rust/ix/src/constants.rs (PROD_PHOENIX_PROGRAM_ID)
+#: and ts/src/core/constants.ts, github.com/Ellipsis-Labs/rise-public.
+PHOENIX_PROGRAM = "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih"
+#: Solana's compute-budget program: sets the compute limit and the priority fee, nothing else.
+COMPUTE_BUDGET = "ComputeBudget111111111111111111111111111111"
+#: Not System, Token or Associated Token: Phoenix creates its own accounts from inside its
+#: program, so a builder never needs them at the top level, and they are how money would leave.
+
+MAX_CU_LIMIT = 1_400_000           # Solana's own maximum
+MAX_CU_PRICE = 1_000_000           # micro-lamports per unit: at most 0.0014 SOL of priority fee
+
+#: Phoenix instructions each action may contain (Rise SDK, rust/ix/src/discriminants.rs), and the
+#: one it must. Isolated orders fund a child account from the cross one and sweep it back,
+#: which is what the extra instructions are; a real mainnet isolated order carries exactly
+#: realloc, sync, transfer, place_market_order and the two sweeps back.
+_ORDER = {"realloc_trader", "register_trader", "sync_parent_to_child", "transfer_collateral",
+          "place_market_order", "transfer_collateral_child_to_parent",
+          "transfer_native_sol_from_child_to_parent", "transfer_spot_from_child_to_parent",
+          "create_conditional_orders_account", "place_stop_loss", "place_position_conditional_order"}
+_STOP = {"realloc_trader", "create_conditional_orders_account", "place_stop_loss",
+         "place_position_conditional_order"}
+ACTIONS = {  # action: (allowed, required one of, most instructions incl. compute budget)
+    "entry": (_ORDER, {"place_market_order"}, 14),
+    "close": (_ORDER, {"place_market_order"}, 14),
+    "stop-loss": (_STOP, {"place_stop_loss", "place_position_conditional_order"}, 6),
+    "cancel": ({"cancel_stop_loss", "cancel_conditional_order"},
+               {"cancel_stop_loss", "cancel_conditional_order"}, 4),
+}
+
+
+def discriminator(name: str) -> bytes:
+    """A Phoenix instruction's first 8 data bytes: sha256("global:<name>")[:8] (the Rise SDK's
+    ``sha2_const``). Checked against a real mainnet isolated-order transaction."""
+    import hashlib
+    return hashlib.sha256(f"global:{name}".encode()).digest()[:8]
+
+
+#: Never allowed; listed only so a refusal can name what it saw.
+_NEVER = {"withdraw_funds", "withdraw_funds_with_fee", "withdraw_native_sol", "withdraw_spot",
+          "withdraw_spot_with_fee", "withdraw_to_target_leverage", "deposit_funds", "delegate_trader",
+          "transfer_native_sol", "transfer_spot", "create_escrow_request", "upsert_escrow_request",
+          "close_trader_account", "place_market_order_delegated"}
+_NAMES = {discriminator(n): n for n in _NEVER.union(*(a | r for a, r, _ in ACTIONS.values()))}
+
+
+def vet(instructions: List[Dict], action: str) -> None:
+    """Refuse, before anything is signed, a transaction that does more than ``action`` needs."""
+    allowed, required, most = ACTIONS[action]
+    if len(instructions) > most:
+        raise AdapterError(f"refused to sign the {action}: Phoenix built {len(instructions)} "
+                           f"instructions, more than the {most} it ever needs")
+    seen = set()
+    for ix in instructions:
+        prog, data = ix.get("programId"), bytes(ix.get("data") or [])
+        if prog == COMPUTE_BUDGET:
+            if data[:1] == b"\x02" and len(data) == 5 and int.from_bytes(data[1:], "little") <= MAX_CU_LIMIT:
+                continue
+            if data[:1] == b"\x03" and len(data) == 9 and int.from_bytes(data[1:], "little") <= MAX_CU_PRICE:
+                continue
+            raise AdapterError(f"refused to sign the {action}: a compute-budget instruction asks "
+                               f"for more than this adapter allows (priority fee or limit)")
+        if prog != PHOENIX_PROGRAM:
+            raise AdapterError(f"refused to sign the {action}: an instruction calls program "
+                               f"{short(str(prog))}, which is not Phoenix. Nothing was sent")
+        name = _NAMES.get(data[:8])
+        if name is None or name not in allowed:
+            raise AdapterError(f"refused to sign the {action}: it contains a Phoenix instruction "
+                               f"({name or data[:8].hex()}) that {'an' if action[0] in 'aeiou' else 'a'} {action} "
+                               f"never needs. Nothing was sent")
+        seen.add(name)
+    if not seen & required:
+        raise AdapterError(f"refused to sign the {action}: it does not contain "
+                           f"{' or '.join(sorted(required))}. Nothing was sent")
+
+
 # ---------------------------------------------------------------------- units
 
 def _dec(v) -> Decimal:
@@ -341,7 +423,8 @@ class Adapter(BaseAdapter):
             raise AdapterError(f"this {what} needs a signature from {', '.join(short(a) for a in sorted(others))}, "
                                f"not just the trading key, so it was not sent. Check that the trading "
                                f"wallet is this account's position authority")
-        bh = self._rpc("getLatestBlockhash", [{"commitment": "confirmed"}])["value"]
+        vet(ixs, what)
+        bh =self._rpc("getLatestBlockhash", [{"commitment": "confirmed"}])["value"]
         msg = compile_message(self.trader, ixs, bh["blockhash"])
         sig = self._signer.sign(msg)
         tx = compact_u16(1) + sig + msg
@@ -562,7 +645,9 @@ class Adapter(BaseAdapter):
             tpsl["takeProfitTriggerPrice"] = target
         body = {**self._who(), "symbol": phoenix_symbol(symbol), "side": "bid" if long else "ask",
                 "numBaseLots": lots, "maxPriceInTicks": to_ticks(worst, m, up=not long),
-                "transferAmount": transfer, "targetLeverage": lev, "tpSl": tpsl}
+                "transferAmount": transfer, "tpSl": tpsl}
+        # no targetLeverage: it adds WithdrawToTargetLeverage, which vet() does not let through;
+        # the 10% headroom comes back to the cross account when the position closes
         txid, landed, why = None, False, ""
         try:
             txid, landed = self._send("/v1/ix/place-isolated-market-order", body, "entry")
