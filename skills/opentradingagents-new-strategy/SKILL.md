@@ -109,6 +109,11 @@ specific candles. `opentradingagents list --sources` shows what is available:
 
 - `binance` - crypto, free, no key, streamed live
 - `fortell` - crypto, US stocks and commodities; needs the Fortell connection; polled live
+- `phoenix` - Phoenix perps: crypto, US stocks, ETFs, commodities and FX; no key; history from
+  each market's listing (about a year for BTC); polled live
+- `hyperliquid` - Hyperliquid perps; no key; the last 5000 candles of a timeframe; polled live
+- `tradexyz` - trade.xyz on Hyperliquid: US stocks, indices, commodities and FX (`AAPL`,
+  `XYZ100`, `GOLD`); no key; the last 5000 candles; polled live
 - `csv:<path>` - a file the user has
 - a name the user wrote themselves in `~/.opentradingagents/data/<name>.py`
 

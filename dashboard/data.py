@@ -7,6 +7,12 @@ Built in:
   over a WebSocket when live. Cached under ``~/.opentradingagents/cache``.
 * ``fortell`` - Phoenix perps on fortell.finance: crypto, US stocks and commodities. Uses
   the key from the Fortell connection added in the dashboard. No stream, so it is polled.
+* ``phoenix`` - Phoenix perps on Solana, read directly: crypto, US stocks, ETFs,
+  commodities and FX. Public, no key; history from each market's listing. Polled.
+* ``hyperliquid`` - Hyperliquid perps. Public, no key; the most recent 5000 candles of a
+  timeframe. Polled.
+* ``tradexyz`` - trade.xyz, the HIP-3 markets on Hyperliquid under ``xyz:``: US stocks,
+  indices, commodities and FX. Same as ``hyperliquid``; ``AAPL`` means ``xyz:AAPL``.
 * ``csv:<path>`` - a CSV with columns ts,open,high,low,close,volume.
 * ``-`` - JSON candles on stdin, e.g. fetched by the agent from its broker's MCP tools.
   Accepts a list of dicts (ts/open/high/low/close/volume, or t/o/h/l/c/v) or a list of
@@ -27,7 +33,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import state
-from .providers import fortell
+from .providers import fortell, hyperliquid, phoenix
 
 BINANCE_URL = "https://data-api.binance.vision/api/v3/klines"
 _UNIT_MS = {"m": 60_000, "h": 3_600_000, "d": 86_400_000, "w": 604_800_000}
@@ -37,7 +43,7 @@ def timeframe_ms(tf: str) -> int:
     return int(tf[:-1]) * _UNIT_MS[tf[-1]]
 
 
-BUILTIN = ("binance", "fortell")
+BUILTIN = ("binance", "fortell", "phoenix") + tuple(hyperliquid.DEXES)
 
 
 def sources() -> List[str]:
@@ -64,6 +70,10 @@ def forming(source: str, symbol: str, timeframe: str) -> Optional[dict]:
     """The candle still being built, for sources polled instead of streamed. None if unknown."""
     if source == "fortell":
         return fortell.forming(symbol, timeframe)
+    if source == "phoenix":
+        return phoenix.forming(symbol, timeframe)
+    if source in hyperliquid.DEXES:
+        return hyperliquid.forming(symbol, timeframe, hyperliquid.DEXES[source])
     mod = _local(source)
     if mod is not None and hasattr(mod, "forming"):
         got = mod.forming(symbol, timeframe)
@@ -80,6 +90,10 @@ def load(source: str, symbol: str, timeframe: str, bars: int, closed_only: bool 
         candles = fetch_binance(symbol, timeframe, bars)
     elif source == "fortell":
         candles = fortell.candles(symbol, timeframe, bars)
+    elif source == "phoenix":
+        candles = phoenix.candles(symbol, timeframe, bars)
+    elif source in hyperliquid.DEXES:
+        candles = hyperliquid.candles(symbol, timeframe, bars, hyperliquid.DEXES[source])
     else:
         mod = _local(source)
         if mod is None:
