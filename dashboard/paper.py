@@ -27,11 +27,21 @@ the available history.
 import time
 from typing import Dict, List, Optional
 
-from . import backtest, data, deployments, spec, state
+from . import backtest, deployments, spec, state
 
 DAY = 86_400.0
 #: A backtest needs a minimum of bars before its numbers mean anything.
 MIN_BARS = 50
+
+
+def _candles_for(s: spec.Strategy, strategy: str, symbol: str, cfg: Dict) -> List[dict]:
+    """The candles the live card of this strategy and market reads: once it trades on a venue
+    that publishes prices, that venue's, not the config default. Reading the default sent a
+    stock or a venue-only market to Binance, which answered 400 for every paper row of it.
+    Comes from the dashboard's shared candle cache, so a page that polls paper rows does not
+    fetch the same history again from a rate-limited venue."""
+    from .dashboard import _entry_for, _load_candles, strategy_source  # lazy: dashboard imports paper
+    return _load_candles(strategy_source(s, cfg, _entry_for(strategy, symbol)), symbol, s.timeframe)
 
 
 def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] = None,
@@ -45,8 +55,7 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
     since = d["since"]
     days = (time.time() - since) / DAY
     if candles is None:
-        source = s.data or cfg["data"]["source"]
-        candles = data.load(source, symbol, s.timeframe, 1500)
+        candles = _candles_for(s, strategy, symbol, cfg)
     start = next((i for i, c in enumerate(candles) if c["ts"] >= since * 1000), len(candles))
     # The candles reach back past the day this started, so the numbers cover the whole run.
     # False means paper has run longer than the history on hand: the oldest `lookback` bars

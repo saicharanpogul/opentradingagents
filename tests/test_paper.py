@@ -225,7 +225,7 @@ def test_the_detail_of_a_track_carries_its_trades_and_the_list_does_not(papered,
     five numbers a row. The trades go to the one that asks."""
     s = papered(days=60)
     candles = daily(400)
-    monkeypatch.setattr(paper.data, "load", lambda *a, **k: candles)
+    monkeypatch.setattr(paper, "_candles_for", lambda *a, **k: candles)
     cfg = state.load_config()
 
     listed = paper.tracks(cfg)[0]
@@ -237,6 +237,28 @@ def test_the_detail_of_a_track_carries_its_trades_and_the_list_does_not(papered,
     assert {"side", "entry", "exit", "pnl", "r", "exit_reason"} <= set(one["closed"][0])
     assert one["readiness"]["days_need"] == 30   # and the gates the page draws
     assert one["also_live_on"] == []
+
+
+def test_a_paper_track_reads_the_prices_of_the_venue_it_trades_on(papered, monkeypatch):
+    """Paper read the config default (Binance) even after the strategy was set to trade on
+    Fortell. Binance does not list stocks or venue-only coins, so every such row showed
+    "HTTP Error 400". It reads what the live card reads, from the shared candle cache."""
+    from dashboard import dashboard as live
+    s = papered(days=60)
+    candles = daily(400)
+    state.write_json(trader.CONNECTIONS, {"fv": {"kind": "fortell"}})
+    monkeypatch.setattr(live, "_entry_for", lambda strategy, symbol: {
+        "strategy": strategy, "symbol": symbol, "trade": {"connection": "fv", "mode": "auto"}})
+    asked = []
+    monkeypatch.setattr(live, "_load_candles", lambda source, symbol, tf: asked.append(source) or candles)
+    row = paper.tracks(state.load_config())[0]
+    assert "error" not in row and asked == ["fortell"]
+
+    # not trading anywhere: the config default, as before
+    monkeypatch.setattr(live, "_entry_for", lambda strategy, symbol: None)
+    asked.clear()
+    paper.tracks(state.load_config())
+    assert asked == [state.load_config()["data"]["source"]]
 
 
 # ----------------------------------------------------- the dashboard's door to real money
