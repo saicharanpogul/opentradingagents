@@ -194,13 +194,21 @@ def test_fortell_persistent_failure_raises_instead_of_a_short_list(fort):
 
 def test_fortell_rate_limit_is_not_retried(fort):
     """Asking again while rate-limited only extends the wait (it once grew to two hours), so a
-    429 surfaces at once with Fortell's own retry-after message."""
+    429 surfaces at once, records the shared back-off and never calls the venue again."""
     import io
     import urllib.error
+
+    from dashboard import ratelimit
     fortell, calls, script = fort
+    ratelimit.clear("fortell")
     body = b'{"error":"too many requests - try again in 7152s","code":"rate_limited","retryAfterSeconds":7152}'
     script += [urllib.error.HTTPError("u", 429, "Too Many Requests", {}, io.BytesIO(body)),
                _fort_page(0, 500, None)]
-    with pytest.raises(ValueError, match="7152s"):
+    with pytest.raises(ValueError, match="rate-limited this key until"):
+        fortell.candles("BTCUSDT", "1h", 500)
+    assert len(calls) == 1
+    # the block is recorded and shared, so a second call fails fast with no network at all
+    assert ratelimit.blocked_until("fortell") is not None
+    with pytest.raises(ValueError, match="rate-limited this key until"):
         fortell.candles("BTCUSDT", "1h", 500)
     assert len(calls) == 1

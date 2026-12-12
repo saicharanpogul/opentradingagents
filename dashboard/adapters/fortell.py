@@ -17,9 +17,14 @@ import urllib.parse
 import urllib.request
 from typing import Dict, Optional
 
+from dashboard import ratelimit
 from dashboard.adapters import AdapterError, BaseAdapter, NoFillError
 
 BASE = "https://api.fortell.finance/v1/agent"
+#: One back-off record is shared with the data provider (``providers/fortell.py``) under
+#: this name, so a 429 on either path stops Fortell calls everywhere until the quota resets.
+VENUE = "fortell"
+RETRY_AFTER_FIELDS = ("retryAfterSeconds",)
 #: Fortell refuses an order outright with one of these, and nothing fills.
 REFUSALS = {"slippage": "the price moved past your slippage limit",
             "margin_short": "not enough free margin",
@@ -71,6 +76,14 @@ class Adapter(BaseAdapter):
     # ------------------------------------------------------------------ transport
 
     def _call(self, method: str, path: str, params: Optional[Dict] = None, body: Optional[Dict] = None) -> Dict:
+        # Honour a rate-limit the data provider or an earlier call already hit: fail fast
+        # without a network call so a blocked key is never hammered on every endpoint. A
+        # trader path then degrades normally -- an order becomes a failed/rejected event and
+        # reconcile keeps the position to retry once the block lifts.
+        until = ratelimit.blocked_until(VENUE)
+        if until:
+            raise AdapterError(f"Fortell has rate-limited this key until {ratelimit.until_text(until)}; "
+                               f"not calling it until then")
         url = f"{BASE}{path}"
         if params:
             url += "?" + urllib.parse.urlencode({k: v for k, v in params.items() if v is not None}, doseq=True)
@@ -84,8 +97,14 @@ class Adapter(BaseAdapter):
             with urllib.request.urlopen(req, timeout=30) as r:
                 out = json.loads(r.read() or b"{}")
         except urllib.error.HTTPError as e:
-            detail = (e.read() or b"").decode()[:400]
-            raise AdapterError(f"Fortell {method} {path} failed ({e.code}): {detail}") from e
+            raw = e.read() or b""
+            if e.code == 429:
+                secs = ratelimit.retry_after_seconds(raw, getattr(e, "headers", None), RETRY_AFTER_FIELDS)
+                if secs:
+                    until = ratelimit.record(VENUE, secs)
+                    raise AdapterError(f"Fortell has rate-limited this key until "
+                                       f"{ratelimit.until_text(until)}; not calling it until then") from e
+            raise AdapterError(f"Fortell {method} {path} failed ({e.code}): {raw.decode()[:400]}") from e
         except (urllib.error.URLError, OSError, json.JSONDecodeError) as e:
             raise AdapterError(f"Fortell {method} {path} failed: {e}") from e
         err = out.get("error")
