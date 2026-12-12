@@ -42,4 +42,5 @@ Nothing is merged into `desk` -- or upstream -- unless the owner says so for tha
 | Fortell: every order names its ledger (orders were refused with ledger_required) | #22 merged upstream | upstream |
 | Fortell: free margin is the cash, not the evaluation's margin limit (entries were refused with margin_short) | #24 merged upstream | upstream |
 | Paper tracks read the prices of the venue the strategy trades on (stocks showed HTTP 400) | #25 open | desk |
+| Fortell: respect rate limits (shared back-off, one markets read for live prices, cached history) | #26 open | desk |
 | Fortell: record Fortell's own net result when a stop or target closes a trade | #23 merged upstream | upstream |
