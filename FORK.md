@@ -70,3 +70,4 @@ Nothing is merged into `desk` -- or upstream -- unless the owner says so for tha
 | #55 B: close reason from the venue | #59 open | maintainer reviews |
 | #55 C: check every connection at start | #60 open | maintainer reviews |
 | #55 D: paper vs live apart on the card | #61 merged upstream (via #63) | upstream |
+| Phoenix: about 70% fewer live poll requests (shared marks, local forming, request budget) | #64 open | maintainer reviews |
