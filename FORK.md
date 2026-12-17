@@ -54,19 +54,19 @@ Nothing is merged into `desk` -- or upstream -- unless the owner says so for tha
 | Library detail API + broken S3 image fix | #39 merged upstream | upstream |
 | Venues: Pacifica #33, Imperial #34, Bullet #35, Jupiter Perps #36 (experimental) | merged upstream | upstream |
 | Dashboard redesign (incl. strategy page, Experimental venue tags) | #40 merged upstream | upstream |
-| Contribution flow (CONTRIBUTING, community/, checks, Library Source filter) | #44 draft | asks maintainer first |
+| Contribution flow (CONTRIBUTING, community/, checks, Library Source filter) | #44 merged upstream (via #63) | upstream |
 | Jupiter Perps: read-only check refuses writable accounts (security review) | #45 merged upstream | upstream |
 | Fortell: cap slippage at 300 bps (every close, incl. kill switch, was refused) | #46 merged upstream | upstream |
-| README dashboard screenshots + versioning 0.2.0 + CHANGELOG + `--version` | #47 open | maintainer reviews |
+| README dashboard screenshots + versioning 0.2.0 + CHANGELOG + `--version` | #47 merged upstream (via #63) | upstream |
 | INSTALL.md: install guide per device and agent (closes #20) | #48 merged upstream | upstream |
-| `share` command: share strategy results incl. failures (closes #41) | #49 open | maintainer reviews |
-| Trader: close each position once; reconcile never drops one | #51 open | maintainer reviews |
-| Retry a refused close; never cancel a stop before flat (stacked on #51) | #52 open | maintainer reviews |
-| Exits: time limit (backtest, paper, live) | #53 open | maintainer reviews |
-| Exits: trailing stop moved at the venue (stacked on #53) | #54 open | maintainer reviews |
+| `share` command: share strategy results incl. failures (closes #41) | #49 merged upstream (via #63) | upstream |
+| Trader: close each position once; reconcile never drops one | #51 merged upstream (via #63) | upstream |
+| Retry a refused close; never cancel a stop before flat | #52 open | maintainer reviews |
+| Exits: time limit (backtest, paper, live) | #53 merged upstream (via #63) | upstream |
+| Exits: trailing stop moved at the venue (rebased on main 2026-12-17) | #54 open | maintainer reviews |
 | IDEA: optional Hummingbot API adapter | issue #50 | discussion |
-| Paper step: HOLDING stat overlap (fixes #56) | #57 open | maintainer reviews |
-| #55 A: Fortell counts only this app's positions | #58 open | maintainer reviews |
-| #55 B: close reason from the venue (on #51 + #58) | #59 open | maintainer reviews |
-| #55 C: check every connection at start (on #51) | #60 open | maintainer reviews |
-| #55 D: paper vs live apart on the card | #61 open | maintainer reviews |
+| Paper step: HOLDING stat overlap (fixes #56) | #57 merged upstream (via #63) | upstream |
+| #55 A: Fortell counts only this app's positions | #58 merged upstream (via #63) | upstream |
+| #55 B: close reason from the venue | #59 open | maintainer reviews |
+| #55 C: check every connection at start | #60 open | maintainer reviews |
+| #55 D: paper vs live apart on the card | #61 merged upstream (via #63) | upstream |
