@@ -72,3 +72,5 @@ Nothing is merged into `desk` -- or upstream -- unless the owner says so for tha
 | #55 D: paper vs live apart on the card | #61 merged upstream (via #63) | upstream |
 | Phoenix: about 70% fewer live poll requests (shared marks, local forming, request budget) | #64 open | maintainer reviews |
 | `yahoo` source: years of daily history for stocks/ETFs/commodities/FX, cached locally | #65 open | maintainer reviews |
+| Phoenix: drop the flat zero-volume placeholder candles from before a market listed | #73 open | maintainer reviews |
+| Community: Fortell evaluation pipeline + two strategies (draft, by fortell-current) | #74 draft | maintainer reviews |
