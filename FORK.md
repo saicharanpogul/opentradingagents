@@ -84,3 +84,4 @@ Nothing is merged into `desk` -- or upstream -- unless the owner says so for tha
 | count variants tried, warn when a pass was the best of many | #83 open | maintainer reviews |
 | effective number of independent bets for open positions | #84 open | maintainer reviews |
 | honest uncertainty for win rate and average P&L per trade | #85 open | maintainer reviews |
+| backtest: walk-forward report with embargo gaps | #86 open | maintainer reviews |
