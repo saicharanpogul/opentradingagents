@@ -82,3 +82,4 @@ Nothing is merged into `desk` -- or upstream -- unless the owner says so for tha
 | backtest: break-even win rate, buy-and-hold baseline, bad-luck range | #80 open | maintainer reviews |
 | backtest: random-entry baseline for the entry signal | #82 open | maintainer reviews |
 | count variants tried, warn when a pass was the best of many | #83 open | maintainer reviews |
+| effective number of independent bets for open positions | #84 open | maintainer reviews |
