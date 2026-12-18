@@ -75,3 +75,4 @@ Nothing is merged into `desk` -- or upstream -- unless the owner says so for tha
 | Phoenix: drop the flat zero-volume placeholder candles from before a market listed | #73 open | maintainer reviews |
 | Community: Fortell evaluation pipeline + two strategies (draft, by fortell-current) | #74 draft | maintainer reviews |
 | tests: community structural check accepts real submissions (unblocks #74) | #75 open | maintainer reviews |
+| adapters: client order IDs, look up a lost order reply before deciding | #76 open | maintainer reviews |
