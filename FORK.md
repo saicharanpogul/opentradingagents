@@ -79,3 +79,4 @@ Nothing is merged into `desk` -- or upstream -- unless the owner says so for tha
 | risk: optional max open risk and max positions on one side | #77 open | maintainer reviews |
 | per-strategy switch-off rule the user decides in advance | #78 open | maintainer reviews |
 | dashboard: live account balance and venue loss room | #79 open | maintainer reviews |
+| backtest: break-even win rate, buy-and-hold baseline, bad-luck range | #80 open | maintainer reviews |
