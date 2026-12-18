@@ -81,3 +81,4 @@ Nothing is merged into `desk` -- or upstream -- unless the owner says so for tha
 | dashboard: live account balance and venue loss room | #79 open | maintainer reviews |
 | backtest: break-even win rate, buy-and-hold baseline, bad-luck range | #80 open | maintainer reviews |
 | backtest: random-entry baseline for the entry signal | #82 open | maintainer reviews |
+| count variants tried, warn when a pass was the best of many | #83 open | maintainer reviews |
