@@ -76,3 +76,4 @@ Nothing is merged into `desk` -- or upstream -- unless the owner says so for tha
 | Community: Fortell evaluation pipeline + two strategies (draft, by fortell-current) | #74 draft | maintainer reviews |
 | tests: community structural check accepts real submissions (unblocks #74) | #75 open | maintainer reviews |
 | adapters: client order IDs, look up a lost order reply before deciding | #76 open | maintainer reviews |
+| risk: optional max open risk and max positions on one side | #77 open | maintainer reviews |
