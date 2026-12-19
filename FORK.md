@@ -86,3 +86,4 @@ Nothing is merged into `desk` -- or upstream -- unless the owner says so for tha
 | honest uncertainty for win rate and average P&L per trade | #85 open | maintainer reviews |
 | backtest: walk-forward report with embargo gaps | #86 open | maintainer reviews |
 | floor-hit odds: chance of reaching the loss floor | #87 open | maintainer reviews |
+| reconcile: confirm a position is gone before booking it closed | #88 open | maintainer reviews |
