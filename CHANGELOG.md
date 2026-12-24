@@ -21,6 +21,21 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   trading modes, permissions or any hard rule. Text is plain only: anything key-shaped, or with
   invisible or direction-changing characters, is refused. The dashboard's Agents page gets a
   compact Lessons card to add, edit and remove them, and add/edit/remove are journalled.
+- What was tested is what trades. Starting paper or going live saves a locked copy of the
+  strategy (`strategy.md` and its `.py` files) under `versions/<id>/`, and that row runs the copy:
+  signals, exits, stops, targets, risk, timeframe, lookback and data source. An edit to the files
+  no longer reaches a running strategy at the next candle. The row shows "Edited since it started"
+  with the changes in plain words (settings old and new, code files with line counts) and keeps
+  the locked version until the user switches it. `version-diff` and
+  `version-switch --confirm-switch` (CLI) and the row line on the Desk (page) do this. A paper
+  switch starts the paper record again from now, with the old dates in the journal. A live switch
+  runs the go-live checks for the exact version, with the same `--anyway` escape and no other.
+  An open position keeps the version it opened under, with its exits, until it closes; a switch
+  never moves a stop at the exchange. Rows from before this release are locked at the first start
+  to the files as they are (same signals, no order, no paper restart) and say "not known if this
+  is what was tested". A missing or changed copy opens nothing and keeps exits running.
+  `execution.lock_version` (default on) and `version-lock --on/--off` restore today's behaviour;
+  a live row follows the files only with `--confirm-switch`.
 - `backtest --nearby`: a report-only robustness check for your settings. It nudges each numeric
   parameter one at a time by about -20%, -10%, +10% and +20% (an integer setting moves by at
   least one, and two steps that land on the same whole number merge, so each row shows the real

@@ -29,7 +29,7 @@ from typing import Dict, List, Optional, Tuple
 
 from . import (backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
                floor_odds, lessons, library, live_accounts, newsgate, paper, review, risk, signals, spec, state,
-               strategy_page, trader, variants)
+               strategy_page, trader, variants, versions)
 from .providers import hyperliquid
 from . import secrets
 from .wsclient import WebSocket
@@ -405,7 +405,7 @@ def _position_source(pos: Dict, cfg: Dict, strategies: Dict[str, "spec.Strategy"
                      conns: Dict) -> str:
     """Where this position's candles come from: the strategy's pinned ``data:`` if any, else
     the venue it trades on, else the config default. Mirrors ``source_for_conn``."""
-    s = strategies.get(pos.get("strategy"))
+    s = strategies.get((pos.get("connection"), pos.get("symbol")))
     if s is not None and s.data:
         return s.data
     return _conn_price_source(conns.get(pos.get("connection"))) or cfg["data"]["source"]
@@ -421,10 +421,12 @@ def effective_bets_for(cfg: Dict, positions: List[Dict], *, force: bool = False)
     if (not force and _bets_cache["key"] == key and cached is not None
             and now - _bets_cache["at"] < effbets.CACHE_TTL):
         return cached
-    try:
-        strategies = {s.name: s for s in spec.discover()}
-    except Exception:  # noqa: BLE001 - discovery is a nicety here, not required
-        strategies = {}
+    strategies = {}
+    for p in positions:   # each position's own version: the data source is one of its rules
+        try:
+            strategies[(p.get("connection"), p.get("symbol"))] = versions.for_position(p, cfg)
+        except Exception:  # noqa: BLE001 - a nicety here, not required
+            pass
     conns = state.read_json(trader.CONNECTIONS, {})
 
     def load_returns(p: Dict) -> Tuple[Optional[Dict[int, float]], Optional[str]]:
@@ -540,7 +542,10 @@ def scan_active(cfg: Dict) -> Dict:
     rows, errors = [], []
     for a in watched():
         try:
-            s = spec.get(a["strategy"])
+            card = versions.plan(a, cfg, {})["card"]   # the paper row's own version, as the card
+            if card is None or card["strategy"] is None:
+                raise ValueError((card or {}).get("problem") or "it is not on paper")
+            s = card["strategy"]
             src = strategy_source(s, cfg, a)
             item, _ = evaluate(s, a["symbol"], _load_candles(src, a["symbol"], s.timeframe), cfg, source=src)
             rows.append(item)
@@ -661,7 +666,7 @@ class Live:
         from . import __version__
         return {"server_time": int(time.time()), "ws": ws, "active": active, "version": __version__,
                 "ui_build": ui_fingerprint(),
-                "deployments": deployments.summary(),
+                "deployments": versions.annotate(deployments.summary(), self.cfg),
                 "signal_log": signal_log(), "trading": self.trading_snapshot()}
 
     # ---- evaluation
@@ -677,36 +682,72 @@ class Live:
             forming = self.forming.get((source, symbol, timeframe))
         if not candles:
             return
+        held: Optional[Dict] = None
         for a in watched():
             if a["symbol"] != symbol:
                 continue
-            try:
-                s = spec.get(a["strategy"])
-            except spec.SpecError:
-                continue
-            if s.timeframe != timeframe or source not in entry_sources(s, self.cfg, a):
-                continue
-            try:
-                item, new_sig = evaluate(s, symbol, candles, self.cfg, source=source)
-            except Exception as e:  # noqa: BLE001
-                item, new_sig = {"id": f"{s.name}:{symbol}", "strategy": s.name, "symbol": symbol,
-                                 "timeframe": timeframe, "state": "Error", "error": str(e)}, None
-            if forming:
-                item["candle"] = forming
-                _mark(item, forming["close"])
-                item["price_ts"] = forming.get("price_ts")
-                _apply_pending(item, forming)
-            with self.lock:
-                self.items[item["id"]] = item
-            if new_sig:
-                self.publish("signal", new_sig)
-            self._maybe_dispatch(s, a, item, candles, source)
-            self._catch_up_exits(s, a, item, candles, source)
-            self._manage_exits(s, a, candles, source)
+            if held is None:
+                held = self.trader.positions()
+            # Each row from its own locked version (versions.py): the card and the paper record
+            # from the paper row's, each connection from its live row's, and a position opened
+            # under an older version from that one, for its exits only. One evaluation per version.
+            p = versions.plan(a, self.cfg, held)
+            done: Dict = {}
+
+            def run(s: spec.Strategy, log: bool) -> Dict:
+                k = s.fingerprint or id(s)
+                if k not in done:
+                    try:
+                        item, new_sig = evaluate(s, symbol, candles, self.cfg, log=log, source=source)
+                    except Exception as e:  # noqa: BLE001
+                        item, new_sig = {"id": f"{s.name}:{symbol}", "strategy": s.name, "symbol": symbol,
+                                         "timeframe": timeframe, "state": "Error", "error": str(e)}, None
+                    if forming:
+                        item["candle"] = forming
+                        _mark(item, forming["close"])
+                        item["price_ts"] = forming.get("price_ts")
+                        _apply_pending(item, forming)
+                    done[k] = (item, new_sig)
+                return done[k][0]
+
+            card = p["card"]
+            cs = card["strategy"] if card else None
+            if card and cs is None:
+                with self.lock:
+                    self.items[f"{a['strategy']}:{symbol}"] = {
+                        "id": f"{a['strategy']}:{symbol}", "strategy": a["strategy"], "symbol": symbol,
+                        "timeframe": None, "state": "Error", "error": f"Opens nothing: {card['problem']}.",
+                        "version_problem": card["problem"], "signal": None, "open_trade": None,
+                        "pending": None, "last_exit": None, "fresh_signal": False}
+            elif cs is not None and cs.timeframe == timeframe and source in entry_sources(cs, self.cfg, a):
+                item = run(cs, True)
+                item["sources"] = sorted(entry_sources(cs, self.cfg, a))
+                with self.lock:
+                    self.items[item["id"]] = item
+                new_sig = done[cs.fingerprint or id(cs)][1]
+                if new_sig:
+                    self.publish("signal", new_sig)
+            groups: Dict = {}
+            for c in p["conns"]:
+                s = c["strategy"]
+                if s is None or s.timeframe != timeframe or source_for_conn(s, c["connection"], self.cfg) != source:
+                    continue
+                g = groups.setdefault(s.fingerprint or id(s), (s, {}, {}))
+                (g[2] if c["exits_only"] else g[1])[c["connection"]] = c
+            for s, full, exit_only in groups.values():
+                item = run(s, False)
+                if full:
+                    self._maybe_dispatch(s, a, item, candles, source, conns=full)
+                if exit_only:
+                    self._maybe_dispatch(s, a, item, candles, source, conns=exit_only, exits_only=True)
+                both = {**full, **exit_only}
+                self._catch_up_exits(s, a, item, candles, source, conns=both)
+                self._manage_exits(s, a, candles, source, conns=both)
 
     # ---- trading
     def _maybe_dispatch(self, s: spec.Strategy, entry: Dict, item: Dict,
-                        candles: List[dict], source: str) -> None:
+                        candles: List[dict], source: str, conns: Optional[Dict] = None,
+                        exits_only: bool = False) -> None:
         """A fresh signal computed on ``source``'s candles, routed to the connections that
         trade on ``source`` -- and only those, so a stop computed on one venue's prices is
         never placed on another's. Built from the item's own signal (not the shared log) so
@@ -720,26 +761,49 @@ class Live:
         sig = {"strategy": s.name, "symbol": item["symbol"], "bar_ts": last["ts"],
                "action": sd["action"], "price": last["close"], "stop": sd.get("stop"),
                "target": sd.get("target"), "reason": sd.get("reason")}
-        self._dispatch(s, entry, sig, source)
+        self._dispatch(s, entry, sig, source, conns=conns, exits_only=exits_only)
 
-    def _dispatch(self, s: spec.Strategy, entry: Dict, sig: Dict, source: str) -> None:
+    def _dispatch(self, s: spec.Strategy, entry: Dict, sig: Dict, source: str,
+                  conns: Optional[Dict] = None, exits_only: bool = False) -> None:
         """Send one signal to every connection on ``source``, each in its own mode. Each is
         sized, checked (same hard limits, counted across all connections) and approved by the
-        trader on its own; an exit reaches a connection whatever its mode, including off."""
+        trader on its own; an exit reaches a connection whatever its mode, including off.
+
+        ``conns`` limits it to the connections this version decides for (``versions.plan``).
+        ``exits_only`` is for a position opened under another version than its row runs now, or
+        a row whose copy cannot be used: only a way out reaches it (a flat, or a turn to the other
+        side read as a flat), never an entry."""
+        held = self.trader.positions() if exits_only else None
         for t in entry_trades(entry):
             conn = t["connection"]
+            if conns is not None and conn not in conns:
+                continue
             if source_for_conn(s, conn, self.cfg) != source:
                 continue
             mode = t.get("mode", "off")
-            dk = (conn, s.name, sig["symbol"], sig["action"])
+            info = (conns or {}).get(conn) or {}
+            send = dict(sig)
+            if exits_only:
+                pos = (held or {}).get(f"{conn}:{sig['symbol']}")
+                if not pos or pos.get("strategy") != s.name:
+                    continue
+                if not (sig["action"] == "flat" or (sig["action"] in ("long", "short")
+                                                    and sig["action"] != pos.get("side"))):
+                    continue
+                send.update(action="flat", stop=None, target=None,
+                            fingerprint=pos.get("fingerprint"), any_version=False)
+            else:
+                send.update(fingerprint=s.fingerprint,
+                            any_version=bool((info.get("row") or {}).get("follows")))
+            dk = (conn, s.name, sig["symbol"], send["action"])
             with self.lock:
                 if self._dispatched.get(dk) == sig["bar_ts"]:
                     continue
                 self._dispatched[dk] = sig["bar_ts"]
-            self._run_signal(s, conn, mode, sig)
+            self._run_signal(s, conn, mode, send)
 
     def _catch_up_exits(self, s: spec.Strategy, entry: Dict, item: Dict, candles: List[dict],
-                        source: str) -> None:
+                        source: str, conns: Optional[Dict] = None) -> None:
         """Close a live position whose own trade the strategy has since left by an exit signal
         the engine never sent (asleep or stopped on the exit bar: by the next bar the simulated
         position is flat, so no exit signal comes again). Reaches the same connections a normal
@@ -753,6 +817,8 @@ class Live:
         held = self.trader.positions()
         for t in entry_trades(entry):
             conn = t["connection"]
+            if conns is not None and conn not in conns:
+                continue
             if source_for_conn(s, conn, self.cfg) != source:
                 continue
             key = f"{conn}:{item['symbol']}"
@@ -785,6 +851,13 @@ class Live:
                               sig["stop"], sig["target"], sig["reason"])
         except ValueError:
             return  # not a tradable action
+        # The version it comes from, stored on the position it opens; ``any_version`` only for a
+        # row that follows the files (the lock is off), as before versions were kept.
+        fp = sig.get("fingerprint", s.fingerprint)
+        if fp:
+            v1["fingerprint"] = fp
+        if sig.get("any_version"):
+            v1["any_version"] = True
         settings = {"connection": connection, "mode": mode}
 
         def run():
@@ -796,7 +869,8 @@ class Live:
 
         threading.Thread(target=run, daemon=True).start()
 
-    def _manage_exits(self, s: spec.Strategy, entry: Dict, candles: List[dict], source: str) -> None:
+    def _manage_exits(self, s: spec.Strategy, entry: Dict, candles: List[dict], source: str,
+                      conns: Optional[Dict] = None) -> None:
         """At a candle close, apply the strategy's extra exits (time limit) to each position it
         holds on a connection that trades on ``source``'s prices -- the same candles the
         backtest of it runs on. Only a connection that holds a position of this strategy gets a
@@ -807,6 +881,8 @@ class Live:
         held = self.trader.positions()
         for t in entry_trades(entry):
             conn = t["connection"]
+            if conns is not None and conn not in conns:
+                continue
             pos = held.get(f"{conn}:{entry['symbol']}")
             if not pos or pos.get("strategy") != s.name or source_for_conn(s, conn, self.cfg) != source:
                 continue
@@ -951,15 +1027,20 @@ class Live:
 
     def sync_active(self) -> None:
         """(Re)load the active set: fetch history for new pairs, drop removed ones, restart the stream."""
+        try:   # rows from before versions were kept are locked to their files as they are now
+            versions.ensure_locked(tags=deployments.DASHBOARD)
+            versions.cleanup()
+        except Exception:  # noqa: BLE001 - they run as before, and are tried again at the next sync
+            traceback.print_exc()
         act = watched()
         pairs = set()
+        held = self.trader.positions()
         for a in act:
-            try:
-                s = spec.get(a["strategy"])
-            except spec.SpecError:
-                continue
-            for src in entry_sources(s, self.cfg, a):
-                pairs.add((src, a["symbol"], s.timeframe))
+            # every version in play subscribes its own timeframe and source: the paper row's, each
+            # live row's, and that of a position still open under an older one
+            for s in versions.strategies_in(versions.plan(a, self.cfg, held)):
+                for src in entry_sources(s, self.cfg, a):
+                    pairs.add((src, a["symbol"], s.timeframe))
         ids = {f"{a['strategy']}:{a['symbol']}" for a in act}
         with self.lock:
             for k in list(self.items):
@@ -996,6 +1077,10 @@ class Live:
         out = []
         for i, it in self.items.items():
             if it.get("symbol") != symbol or it.get("timeframe") != timeframe:
+                continue
+            if it.get("sources") is not None:   # set by _recompute from the card's own version
+                if source in it["sources"]:
+                    out.append(i)
                 continue
             try:
                 if source in entry_sources(spec.get(it["strategy"]), self.cfg,
@@ -1068,8 +1153,10 @@ class Live:
             if psym != symbol:
                 continue
             try:
-                s = spec.get(pos.get("strategy"))
-            except spec.SpecError:
+                s = versions.for_position(pos, self.cfg)   # the version it opened under
+            except Exception:  # noqa: BLE001
+                s = None
+            if s is None:
                 continue
             if s.timeframe == tf and source_for_conn(s, conn, self.cfg) == source:
                 return True
@@ -1323,7 +1410,15 @@ class _Handler(BaseHTTPRequestHandler):
         elif u.path == "/api/state":
             self._json(200, self.live.snapshot())
         elif u.path == "/api/deployments":
-            self._json(200, {"deployments": deployments.summary()})
+            self._json(200, {"deployments": versions.annotate(deployments.summary(), self.live.cfg)})
+        elif u.path == "/api/version":
+            # One running row's version against its files now, with the difference line by line.
+            # Local files only. Names and code come from files: the page escapes all of it.
+            try:
+                self._json(200, versions.diff(q.get("strategy", ""), q.get("symbol", ""),
+                                              q.get("mode") or "paper", q.get("venue") or None, self.live.cfg))
+            except Exception as e:  # noqa: BLE001
+                self._json(404, {"error": str(e)})
         elif u.path == "/api/library":
             self._json(200, library.search(
                 kind=q.get("kind", "indicators"), q=q.get("q", ""), family=q.get("family") or None,
@@ -1459,8 +1554,8 @@ class _Handler(BaseHTTPRequestHandler):
                 # live adds a deployment; the paper one is left running underneath it.
                 if body.get("to") == "live":
                     try:
-                        paper.check_ready(body["strategy"], body["symbol"], self.live.cfg,
-                                          bool(body.get("anyway")))
+                        ready = paper.check_ready(body["strategy"], body["symbol"], self.live.cfg,
+                                                  bool(body.get("anyway")), venue=body["venue"])
                     except paper.NotReady as e:
                         # Not a failure: the page asks the person, and posts again with
                         # anyway if they have read it. The CLI's --anyway is the same choice.
@@ -1470,7 +1565,8 @@ class _Handler(BaseHTTPRequestHandler):
                                                 "strategy": body["strategy"], "symbol": str(body["symbol"]).upper()})
                     res = deployments.go_live(body["strategy"], body["symbol"], body["venue"],
                                               body.get("account"), body.get("approval", "ask"),
-                                              tags=deployments.DASHBOARD)
+                                              tags=deployments.DASHBOARD,
+                                              checked=ready["track"].get("fingerprint"))
                 else:
                     res = deployments.send_to_paper(body["strategy"], body["symbol"],
                                                     tags=deployments.DASHBOARD)
@@ -1493,6 +1589,23 @@ class _Handler(BaseHTTPRequestHandler):
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, {"answer": res, "started": started,
                                         "status": newsgate.status(s.news_check, s.name, symbol, step)})
+            elif u.path == "/api/version/switch":
+                # The user's own choice, on the page. A browser always sends one of these headers with
+                # a POST, a script does not; an agent switches from the CLI, with --confirm-switch
+                # after the user said yes. The live checks are the same either way (versions.switch).
+                if not (self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site")):
+                    return self._json(403, {"error": "switching is the user's own choice: make it on the dashboard "
+                                                     "page, or from the CLI with --confirm-switch after their yes"})
+                try:
+                    res = versions.switch(body["strategy"], body["symbol"], body.get("mode") or "paper",
+                                          body.get("venue") or None, self.live.cfg, anyway=bool(body.get("anyway")),
+                                          confirmed=True, tags=deployments.DASHBOARD)
+                except versions.SwitchRefused as e:
+                    return self._json(409, {"error": str(e), "refused": True, "missing": e.missing,
+                                            "can_anyway": all(m.get("escapable") for m in e.missing)})
+                threading.Thread(target=self.live.sync_active, daemon=True).start()
+                self.live.publish("state", self.live.snapshot())
+                return self._json(200, res)
             elif u.path == "/api/stop":
                 res = deployments.stop_live(body["strategy"], body["symbol"], body.get("venue"),
                                             tags=deployments.DASHBOARD)
@@ -1556,7 +1669,7 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 return self._json(404, {"error": "not found"})
             threading.Thread(target=self.live.sync_active, daemon=True).start()
-            self._json(200, {"ok": True, "watching": watched()})
+            self._json(200, {"ok": True, "watching": deployments.listed(watched())})
         except newsgate.Hold as e:
             # Not a failure either: the page shows what was found and asks the person.
             self._json(409, {"error": str(e), "news_hold": True, "status": e.status})
@@ -1656,7 +1769,7 @@ def serve(cfg: Dict, host: str, port: int, open_browser: bool) -> None:
 
     server.handle_error = quiet_errors
     live.start()
-    print(json.dumps({"dashboard": url, "watching": watched()}), flush=True)
+    print(json.dumps({"dashboard": url, "watching": deployments.listed(watched())}), flush=True)
     if open_browser:
         webbrowser.open(url)
     server.serve_forever()

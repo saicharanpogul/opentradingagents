@@ -27,7 +27,7 @@ the available history.
 import time
 from typing import Dict, List, Optional
 
-from . import backtest, costs as costs_mod, data, deployments, exits, spec, state, stats
+from . import backtest, costs as costs_mod, data, deployments, exits, spec, state, stats, versions
 
 DAY = 86_400.0
 #: A backtest needs a minimum of bars before its numbers mean anything.
@@ -79,7 +79,9 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
         if d is None:
             raise ValueError(f"{strategy} is not running on paper on {symbol.upper()}")
         since = d["since"]
-    s = spec.get(strategy)
+    # The paper row's own version (versions.py), so an edit to the files never rewrites what paper
+    # did. A strategy not on paper here (``since`` given) is measured as its files are now.
+    s = versions.paper_strategy(strategy, symbol, cfg)
     # Forward tests are never costless: charge the user's pinned fee/slippage when they set one,
     # otherwise the usual cost of the venue this trades on (costs.py). A paper return with no
     # costs flatters the result (one BTC strategy: +14.9% costless vs -66.6% with real costs).
@@ -104,6 +106,7 @@ def track(strategy: str, symbol: str, cfg: Dict, candles: Optional[List[dict]] =
         data_source = ""
     base = {"strategy": strategy, "symbol": symbol.upper(), "since": since,
             "days": round(days, 1), "timeframe": s.timeframe, "complete": complete,
+            "fingerprint": s.fingerprint,
             "data_source": data_source,
             "from_ts": window[0]["ts"] if window else None, "warmup_bars": len(warm),
             # What the numbers below are after, so the dashboard and user can see the return is
@@ -170,6 +173,8 @@ def detail(strategy: str, symbol: str, cfg: Dict) -> Dict:
                 if r["strategy"] == strategy and r["symbol"] == symbol.upper()), None)
     t["also_live_on"] = [d["venue"] for d in (row or {}).get("live", [])]
     t["vs_backtest"] = _vs_backtest(strategy, t)
+    if row and row.get("paper"):
+        t["version"] = versions.status(row["paper"], cfg)
     t.setdefault("closed", [])
     return t
 
@@ -286,13 +291,26 @@ class NotReady(ValueError):
         self.says, self.missing = says, missing
 
 
-def check_ready(strategy: str, symbol: str, cfg: Dict, anyway: bool = False) -> Dict:
+def check_ready(strategy: str, symbol: str, cfg: Dict, anyway: bool = False,
+                venue: Optional[str] = None) -> Dict:
     """Refuse to take a strategy live before its forward test says anything.
 
     This lives at the doors rather than inside ``go_live`` because it needs candles, and the
     gates that guard the engine itself must not depend on a data source being reachable.
     ``anyway`` is the escape hatch for someone who has read the number and decided.
+
+    A live row already on record at ``venue`` trades its own locked version, so a paper record
+    made by another version says nothing about it and does not count.
     """
+    live = versions.row_for(strategy, symbol, "live", venue) if venue else None
+    row = versions.row_for(strategy, symbol, "paper")
+    a, b = (live or {}).get("fingerprint"), (row or {}).get("fingerprint")
+    if a and b and a != b and not anyway:
+        says = (f"Live trading at {venue} uses another version ({versions.short(a)}) than paper "
+                f"({versions.short(b)}), so the paper record says nothing about it.")
+        raise NotReady(f"{strategy} on {symbol.upper()} is not ready for real money. {says} Switch it with "
+                       f"version-switch --venue {venue}, or pass --anyway to go on with its old version.",
+                       says, {"days": 0, "trades": 0})
     t = track(strategy, symbol, cfg)
     r = readiness(t, cfg)
     if not r["ready"] and not anyway:

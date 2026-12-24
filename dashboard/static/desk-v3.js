@@ -14,6 +14,7 @@ import {esc, friendlyError, fmtPct, isNum, setHTML} from "./util.js";
 import {S, active, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, itip, sigLog} from "./state.js";
 import {D, agentIcon, agentOf, claudeLine, costed, isClaudeAction, paperReady, stratHref} from "./desk.js";
 import {newsActivityLine, newsCardLine} from "./newscheck.js";
+import {versionLine} from "./version.js";
 import {accountLabel, accountStanding, brandsOf, conns, exName, markHTML, stakesTag, venueOf} from "./trading.js";
 import {lessonsCardHTML, lessonsEnsure, lessonsKeepForm} from "./lessons.js";
 
@@ -1309,7 +1310,7 @@ function liveCard(x){
     <div class="gh"><a class="snm" href="${stratHref(strat)}" title="Open the ${esc(strat)} strategy page">${esc(strat)}</a>${syms.length ? `<span class="sy">${esc(symLabel)}</span>` : ""}</div>
     <div class="gp ${bigTone}"${pnlBreak ? ` title="${esc(pnlBreak)}"` : ""}>${big}</div>
     <div class="gsub" title="${esc(sub)}">${esc(sub)}</div>
-    ${liveConnLine(strat, mine)}${nextCheckLine(strat, syms)}${newsCardLine(s)}
+    ${liveConnLine(strat, mine)}${nextCheckLine(strat, syms)}${newsCardLine(s)}${versionLine(strat, "", "live")}
     ${oooNote(st)}${cardSpark(cardSeries("live", strat, mine), inTrade ? (toneOf(openPnl) === "down" ? "down" : "up") : undefined)}${gnext(st.next)}</div>`;
 }
 function backtestCards(pos){
@@ -1584,7 +1585,7 @@ function paperCard(r, byStrat, pos){
     <div class="gh"><a class="snm" href="${stratHref(r.strategy, r.symbol)}">${esc(r.strategy)}</a> <span class="sy">${esc(shortSym(r.symbol))}</span><span class="rpill ${pcls} has-tip tip-r pc-pill">${pw}${pillTip}</span></div>
     <div class="pr-prog has-tip"><div class="pbar"><i style="width:${r.fill.toFixed(0)}%"></i></div><div class="pr-progl">${esc(prog)}</div>${progTip}</div>
     ${dotsRow || hold || ref ? `<div class="pc-foot">${dotsRow}${hold}${ref}</div>` : ""}
-    ${nums}${newsCardLine(byStrat[r.strategy])}${cardSpark(ps)}
+    ${nums}${newsCardLine(byStrat[r.strategy])}${versionLine(r.strategy, r.symbol, "paper")}${cardSpark(ps)}
   </div>`;
 }
 
@@ -2465,7 +2466,7 @@ export function liveDetail(strategy){
   return `<div class="det ld">
     <button class="crumb" data-detback="0">‹ Desk</button>
     <div class="ld-head"><h1><a class="stratlink" href="${stratHref(strategy)}" title="Open the ${esc(strategy)} strategy page">${esc(strategy)}<span class="mxgo" aria-hidden="true">→</span></a></h1><span class="dtag good">Live</span></div>
-    <div class="ld-conn">${liveConnLine(strategy, mine) || '<span class="mut">No connection switched on.</span>'}</div>
+    <div class="ld-conn">${liveConnLine(strategy, mine) || '<span class="mut">No connection switched on.</span>'}</div>${versionLine(strategy, "", "live")}
     <div class="ld-grid">
       <div class="ld-card"><div class="ld-ct">Open positions<span class="pp-ct">${mine.length}</span></div>${posTable}</div>
       <div class="ld-side">

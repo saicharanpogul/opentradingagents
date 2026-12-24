@@ -81,6 +81,9 @@ const post = async () => ({}), getJSON = async () => ({}), deskLoad = async () =
 const setPane = () => {}, writeHash = () => {}, stratOpen = () => {}, alertOnce = () => {};
 const STRAT = {name: ""};
 __NEWS__
+// the real version line (version.js), in its own scope so its helpers cannot clash
+const {versionLine} = (() => { __VERSION__
+ return {versionLine}; })();
 // the shared cost helper lives in desk.js (imported by desk-v3.js); mirror it here, as the harness
 // stubs desk.js rather than inlining it
 const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) > 0 || (+c.slippage_bps || 0) > 0); };
@@ -159,6 +162,7 @@ def news_source() -> str:
 def render(page, d, tmp_path) -> dict:
     src = (HARNESS
            .replace("__NEWS__", news_source())
+           .replace("__VERSION__", module("version"))
            .replace("__DESKV3__", module("desk-v3"))
            .replace("__PAGE__", json.dumps(page))
            .replace("__D__", json.dumps(d))
@@ -2223,3 +2227,63 @@ def test_unknown_fill_events_read_plainly_in_activity(page, d, tmp_path):
     assert "no stop found at the venue" in act
     assert '<span class="ev-k k-skip">did not fill</span> · nothing booked' in act
     assert "fill unknown" in out["live"]                          # the Overview's activity card too
+
+
+VERSION_HARNESS = """
+const document = undefined;
+__UTILSRC__
+const D = {deps: __DEPS__};
+const getJSON = () => null, post = () => null, deskLoad = () => null, deskSay = () => null,
+      loadState = () => null, askConfirm = () => null;
+__VERSION__
+const out = {};
+for (const [k, a] of Object.entries(__CALLS__)) {
+  try { out[k] = versionLine(...a); } catch (e){ out[k] = "THREW: " + e.message; }
+}
+try { out.diff = diffHTML(__DIFF__); } catch (e){ out.diff = "THREW: " + e.message; }
+console.log(JSON.stringify(out));
+"""
+
+
+def test_the_version_line_and_its_difference_view_escape_what_comes_from_files(tmp_path):
+    """The line names the state in a few words (edited, broken copy, locked at the upgrade), shows
+    nothing for a plain locked row, and escapes names, settings and code, which come from files."""
+    bad = '<img src=x onerror=alert(1)>'
+    v_edit = {"short": "aaaa1111", "locked_at": 1798100000, "edited": True, "current_short": "bbbb2222",
+              "changes": {"settings": [{"setting": "params.fast", "old": 12, "new": 5}],
+                          "code": [{"file": "signal.py", "added": 2, "removed": 1}]},
+              "tested": {"state": "passed"}, "edited_tested": {"state": "not_backtested"}}
+    deps = [
+        {"strategy": "sample-trend", "symbol": "DEMOUSDT", "paper": {"mode": "paper", "symbol": "DEMOUSDT", "version": v_edit}, "live": []},
+        {"strategy": "quiet-one", "symbol": "DEMOUSDT", "paper": {"mode": "paper", "symbol": "DEMOUSDT", "version": {"short": "c", "locked_at": 1}}, "live": []},
+        {"strategy": "old-one", "symbol": "DEMOUSDT", "paper": {"mode": "paper", "symbol": "DEMOUSDT", "version": {"short": "d", "locked_at": 1798100000, "origin": "upgrade"}}, "live": []},
+        {"strategy": "broken-one", "symbol": "DEMOUSDT", "paper": None,
+         "live": [{"mode": "live", "venue": "demo-exchange", "symbol": "DEMOUSDT", "version": {"short": "e", "problem": "changed"}}]},
+        {"strategy": bad, "symbol": "DEMOUSDT", "paper": {"mode": "paper", "symbol": "DEMOUSDT", "version": v_edit}, "live": []},
+    ]
+    calls = {"edited": ["sample-trend", "DEMOUSDT", "paper"], "quiet": ["quiet-one", "DEMOUSDT", "paper"],
+             "upgrade": ["old-one", "DEMOUSDT", "paper"], "broken": ["broken-one", "", "live"],
+             "bad": [bad, "DEMOUSDT", "paper"]}
+    diff = {"says": bad, "version": dict(v_edit, short=bad),
+            "changes": {"settings": [{"setting": bad, "old": bad, "new": 1}],
+                        "code": [{"file": bad, "status": "changed", "added": 1, "removed": 0,
+                                  "diff": ["--- a", "+++ b", "@@ -1 +1 @@", "+" + bad]}]}}
+    src = (VERSION_HARNESS.replace("__UTILSRC__", module("util")).replace("__VERSION__", module("version"))
+           .replace("__DEPS__", json.dumps(deps)).replace("__CALLS__", json.dumps(calls))
+           .replace("__DIFF__", json.dumps(diff)))
+    f = tmp_path / "version.js"
+    f.write_text(src)
+    r = subprocess.run(["node", str(f)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout)
+    for k, html in out.items():
+        assert not html.startswith("THREW"), (k, html)
+        assert "<img" not in html, (k, html)
+    assert "Edited since it started" in out["edited"] and "nc-warn" in out["edited"]
+    assert "see what changed" in out["edited"] and 'data-vl="paper|sample-trend|DEMOUSDT|"' in out["edited"]
+    assert "This version: passed" in out["edited"] and "Edited version: not backtested" in out["edited"]
+    assert out["quiet"] == ""
+    assert "not known if tested" in out["upgrade"] and "see what changed" not in out["upgrade"]
+    assert "Opens nothing" in out["broken"] and "nc-down" in out["broken"]
+    assert 'data-vl="live|broken-one|DEMOUSDT|demo-exchange"' in out["broken"]
+    assert "&lt;img" in out["diff"] and "vl-diff" in out["diff"] and "vl-set" in out["diff"]

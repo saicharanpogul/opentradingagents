@@ -192,6 +192,10 @@ Two things that are NOT a pause, and say so when a user reaches for them:
 
 ## Turning trading on or off for a strategy
 
+A live row trades the locked version it went live with, not the files. After an edit, run
+`$CLI version-diff <strategy> --symbol BTCUSDT --venue <connection>` and tell the user; `version-switch
+--confirm-switch` runs the go-live checks again for the new version, and only after the user's yes.
+
 The user can do it in the dashboard (active strategy → Trading), or ask you:
 
 ```

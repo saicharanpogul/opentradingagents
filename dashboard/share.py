@@ -560,7 +560,6 @@ def build(strategy: str, cfg: Dict, symbol: Optional[str] = None, run: Optional[
     """Assemble the whole thing: the report, its title, the (possibly truncated) URL and the
     gathered fields. Raises ValueError with a plain message when the result does not exist."""
     s = spec.get(strategy)
-    version = version or s.version
     from . import __version__ as plugin_version
     # Gathered once and threaded through every field and the URL, so no free-text or
     # user-derived value reaches the report without passing the same scrub.
@@ -569,6 +568,11 @@ def build(strategy: str, cfg: Dict, symbol: Optional[str] = None, run: Optional[
         sym = symbol or (s.markets[0] if s.markets else None)
         if not sym:
             raise ValueError(f"{strategy} lists no market; pass --symbol")
+        # a paper record is described by the version that made it, not by the files now
+        from . import versions
+        s = versions.paper_strategy(strategy, sym, cfg)
+    version = version or s.version
+    if is_paper:
         t = paper.track(strategy, sym, cfg)
         f = _paper_fields(s, t, cfg, secrets)
         key = share_key(strategy, sym, None, True)

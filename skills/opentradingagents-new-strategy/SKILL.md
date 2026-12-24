@@ -242,6 +242,14 @@ N` if you tried more than the tool can see. Quote the plain sentence it adds to 
 example "after 18 ideas tried, the chance this edge is real is about 62%". The verdict does
 not change unless the user sets `deflated_sharpe_min` in their rules.
 
+### Editing a strategy that already runs
+
+If the strategy is on paper or live, your edit does **not** reach it: each row runs the locked
+copy it was started with. Backtest the edit, then run
+`opentradingagents version-diff <strategy> --symbol <SYM>` and tell the user what changed and
+that the running row still uses the old rules. Switch it with `version-switch ... --confirm-switch`
+only after the user said yes (see the main skill, "After you edit a strategy that is running").
+
 ### One market or many?
 
 - **Crypto on 4h or faster** usually has enough bars on one market. Keep it single-market.

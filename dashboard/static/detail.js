@@ -12,6 +12,7 @@ import {D, PRACTICE_USD, RULE_ROWS, costed, stratHref} from "./desk.js";
 import {S, ago, fmtDay, fmtDT, fmtP, fmtUsd, fmtUsdS} from "./state.js";
 import {liveDetail, runningBannerFor, themedSelect} from "./desk-v3.js";
 import {nearbyCard} from "./nearby.js";
+import {versionLine} from "./version.js";
 
 /* What is open, and what the server said about it. Kept beside D rather than in it so a
    Desk reload does not drop the page the user is reading. */
@@ -970,7 +971,7 @@ export function paperDetail(t, run, cmp){
 
   return `${crumb(0, "Desk")}
   ${head}
-  <div class="btv-chips">${chips}</div>
+  <div class="btv-chips">${chips}</div>${versionLine(t.strategy, t.symbol, "paper")}
   ${tiles}
   ${now3}
   ${eqCard}

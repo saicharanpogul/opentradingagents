@@ -140,6 +140,15 @@ def missed_exit(pos: Dict, strategy: str, symbol: str, timeframe: str, candle_ts
     return t, "the trade it came from ended by an exit signal the live engine missed"
 
 
+def _other_version(pos: Dict, sig: Dict) -> bool:
+    """True when both the position and the signal carry a version id and they differ. A signal of
+    a row that follows the files (the lock is off) acts on any version, as before versions were kept."""
+    if sig.get("any_version"):
+        return False
+    a, b = pos.get("fingerprint"), sig.get("fingerprint")
+    return bool(a and b and a != b)
+
+
 def _journal(event: str, **fields) -> Dict:
     """Append one entry. One write call on a file opened for appending, so entries from two
     processes never interleave; and if the last entry was cut off (a crash mid-write), a new
@@ -568,6 +577,11 @@ class Trader:
         with self.lock:
             key = f"{settings['connection']}:{sig['symbol']}"
             pos = self.positions().get(key)
+            if pos and pos["strategy"] == sig["strategy"] and _other_version(pos, sig):
+                # A position keeps the rules of the version it opened under until it closes. A
+                # signal of another version of the same strategy neither closes nor flips it; the
+                # live loop sends it only its own version's exits (versions.plan).
+                return None
             if sig["action"] == "exit":
                 if pos and pos["strategy"] == sig["strategy"]:
                     return self._close(key, "exit signal")
@@ -886,7 +900,10 @@ class Trader:
                "target_order_id": res.get("target_order_id"), "signal": sig["id"], "opened_at": int(time.time()),
                "expected_price": order["price"], "timeframe": sig.get("timeframe"),
                # the stop it opened with is 1R for a trailing stop; "stop" is the one in force
-               "initial_stop": order["stop"], "trailed": False}
+               "initial_stop": order["stop"], "trailed": False,
+               # the version of the strategy it opened under: its exits stay that version's until
+               # it closes, whatever the strategy is switched to meanwhile (versions.py)
+               **({"fingerprint": sig["fingerprint"]} if sig.get("fingerprint") else {})}
         p = self.positions()
         p[key] = pos
         self._save_positions(p)
@@ -924,6 +941,7 @@ class Trader:
                "stop_order_id": None, "target_order_id": None, "signal": sig["id"], "opened_at": now,
                "expected_price": order["price"], "timeframe": sig.get("timeframe"),
                "initial_stop": order["stop"], "trailed": False,
+               **({"fingerprint": sig["fingerprint"]} if sig.get("fingerprint") else {}),
                "provisional": {"since": now, "reason": str(err)}}
         with self.lock:
             p = self.positions()
@@ -998,7 +1016,8 @@ class Trader:
                "target": order["target"], "order_id": got.get("order_id") or f"unprotected:{sig['id']}",
                "stop_order_id": None, "target_order_id": None, "signal": sig["id"], "opened_at": now,
                "expected_price": order["price"], "timeframe": sig.get("timeframe"),
-               "initial_stop": order["stop"], "trailed": False, "unprotected": True}
+               "initial_stop": order["stop"], "trailed": False, "unprotected": True,
+               **({"fingerprint": sig["fingerprint"]} if sig.get("fingerprint") else {})}
         with self.lock:
             p = self.positions()
             p[key] = pos

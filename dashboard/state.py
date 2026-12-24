@@ -8,6 +8,7 @@ import json
 import math
 import os
 import re
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -115,6 +116,12 @@ DEFAULT_CONFIG = {
         # (see dashboard/exits.py). Empty = off. Example: {time_limit: "2d"} closes any trade
         # still open after two days if neither its stop nor its target was hit.
         "exits": {},
+        # What was tested is what trades (see dashboard/versions.py). On: each running strategy is
+        # evaluated from a copy of its rules saved when it started, and an edit to its files
+        # reaches it only when you switch it. Off: paper follows the files, as it used to, for
+        # developing on paper. A live strategy follows them only when you said so
+        # (`opentradingagents version-lock --off --confirm-switch`), never because of this alone.
+        "lock_version": True,
     },
     # The scheduled, honest review of your own journal (see dashboard/review.py). Read-only: it
     # reports on what already happened and never places, closes or changes anything. ``every``
@@ -676,6 +683,45 @@ def write_json(name: str, data: Any) -> None:
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, indent=2, sort_keys=True))
     tmp.replace(p)
+
+
+try:
+    import fcntl   # one writer at a time across processes: the command line and the dashboard
+except ImportError:  # Windows: one writer at a time inside this process only
+    fcntl = None  # type: ignore
+
+_exclusive_guard = threading.Lock()
+_exclusive_locks: Dict[str, threading.RLock] = {}
+_exclusive_depth = threading.local()
+
+
+@contextmanager
+def exclusive(name: str) -> Iterator[None]:
+    """Hold ``<home>/<name>.lock`` for a read-modify-write of a file both the dashboard and the
+    command line write (deployments.json and the locked copies of strategies). Re-entrant in one
+    thread, so a door that calls another door does not wait on itself."""
+    key = str(home() / name)
+    with _exclusive_guard:
+        rl = _exclusive_locks.setdefault(key, threading.RLock())
+    with rl:
+        held = getattr(_exclusive_depth, "keys", None)
+        if held is None:
+            held = _exclusive_depth.keys = {}
+        if held.get(key):
+            held[key] += 1
+            try:
+                yield
+            finally:
+                held[key] -= 1
+            return
+        with open(home() / (name + ".lock"), "a") as f:
+            if fcntl:
+                fcntl.flock(f, fcntl.LOCK_EX)
+            held[key] = 1
+            try:
+                yield
+            finally:
+                held[key] = 0   # closing the file lets the lock go
 
 
 @contextmanager

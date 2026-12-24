@@ -30,9 +30,13 @@ The engine diffs the targets against what is held and trades the difference, so 
 that rebalances weekly simply returns the same weights in between and nothing is traded.
 Symbols left out of the dict are flattened.
 """
+import hashlib
 import importlib.util
 import os
 import re
+import sys
+import threading
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -98,6 +102,9 @@ class Strategy:
     #: Non-fatal problems found while loading, e.g. a built_from slug the Library does not
     #: know. Kept rather than raised so a typo never stops a strategy from running.
     warnings: List[str] = field(default_factory=list)
+    #: The id of this exact version (``fingerprint.py``), filled in by ``versions.py`` when it
+    #: loads a running strategy. None for one read straight from its folder.
+    fingerprint: Optional[str] = None
     _generate: Optional[Callable] = field(default=None, repr=False)
     _generate_universe: Optional[Callable] = field(default=None, repr=False)
 
@@ -197,19 +204,66 @@ def _opt_float(v: Any) -> Optional[float]:
     return None if v is None else float(v)
 
 
+_helpers_guard = threading.RLock()
+
+
+def _taken(name: str) -> bool:
+    """True for a name Python already uses for something that is no strategy's helper (``json``,
+    say): the import finds that one, as always, and it must never be swapped out."""
+    m = sys.modules.get(name)
+    if m is None:
+        return False
+    f = getattr(m, "__file__", None)
+    return not (f and (Path(f).parent / "strategy.md").exists())
+
+
+@contextmanager
+def _own_helpers(folder: Path, names: List[str], mine: Dict):
+    """While a strategy's code runs, ``import helper`` finds the helper in its OWN folder.
+
+    Python keeps one module per name for the whole process, so two versions of a strategy loaded
+    side by side (its files and a locked copy) would otherwise share whichever helper was imported
+    first, and a locked version would run edited code. ``mine`` keeps this version's helpers
+    between calls; everything else is put back as it was."""
+    with _helpers_guard:
+        before, path = {n: sys.modules.pop(n) for n in names if n in sys.modules}, list(sys.path)
+        sys.modules.update(mine)
+        sys.path.insert(0, str(folder))
+        try:
+            yield
+        finally:
+            mine.update({n: sys.modules.pop(n) for n in names if n in sys.modules})
+            sys.modules.update(before)
+            sys.path[:] = path
+
+
 def _load_generate(path: Path, name: str, fn_name: str = "generate") -> Callable:
     if not path.exists():
         raise SpecError(f"{name}: missing signal.py")
-    mod_name = "opentradingagents_signal_" + name.replace("-", "_")
+    # One module name per file: two versions of one strategy (its folder and a locked copy, or
+    # two locked copies) are loaded side by side in one process and must never be one module.
+    where = hashlib.sha256(str(Path(path).resolve()).encode("utf-8")).hexdigest()[:12]
+    mod_name = "opentradingagents_signal_" + name.replace("-", "_") + "_" + where
     spec = importlib.util.spec_from_file_location(mod_name, path)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
-    spec.loader.exec_module(module)
+    folder = Path(path).resolve().parent
+    helpers, mine = [p.stem for p in folder.glob("*.py") if p.name != "signal.py" and not _taken(p.stem)], {}
+    if helpers:
+        with _own_helpers(folder, helpers, mine):
+            spec.loader.exec_module(module)
+    else:
+        spec.loader.exec_module(module)
     fn = getattr(module, fn_name, None)
     if not callable(fn):
         sig = ("generate(candles, params, position)" if fn_name == "generate"
                else "generate_universe(candles, params, positions)")
         raise SpecError(f"{name}: signal.py must define {sig}")
+    if helpers:
+        def with_own_helpers(*a, **k):   # an import inside the function runs at the first call
+            with _own_helpers(folder, helpers, mine):
+                return fn(*a, **k)
+        return with_own_helpers
     return fn
 
 

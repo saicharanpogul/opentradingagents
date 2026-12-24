@@ -66,6 +66,9 @@ That part is deliberately slow.
 - **Every trade gets a stop-loss placed at the exchange**, so it is protected even if this
   software stops running.
 - **One button stops everything** and closes what it opened.
+- **What was tested is what trades.** A strategy on paper or live runs a locked copy of the rules
+  it started with. If you or your agent edit the files, the card says "Edited since it started",
+  shows what changed, and keeps the old rules until you switch it.
 
 You can start on a paper account, where fills are simulated but the mistakes are free.
 

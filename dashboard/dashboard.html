@@ -2798,6 +2798,29 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
 .nc-line.nc-mut svg{color:var(--text-3)}
 .nc-n{margin-left:auto;font-size:10.5px;font-weight:700;padding:0 6px;border-radius:999px;background:color-mix(in srgb,currentColor 16%,transparent)}
 .nc-line .nc-n{color:var(--text-3)}
+.nc-line.nc-warn svg{color:var(--warn)}
+.vl-line{cursor:pointer;border-radius:6px}
+.vl-line .nc-n{background:none;padding:0;font-weight:500;font-size:11px;white-space:nowrap}
+.vl-line:hover span:not(.nc-n),.vl-line:focus-visible span:not(.nc-n){text-decoration:underline;text-underline-offset:2px}
+.vl-line:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.ld-conn + .vl-line{margin:0 0 12px}
+.btv-chips + .vl-line,.ld-conn + .vl-line{width:max-content;max-width:100%}
+.btv-chips + .vl-line .nc-n,.ld-conn + .vl-line .nc-n{margin-left:8px}
+.dialog:has(.vl-view){width:min(620px,calc(100vw - 32px))}
+.dialog .vl-view{margin:6px 0 2px}
+.vl-kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:12.5px;margin:0 0 12px}
+.vl-kv .tip-k{color:var(--text-3)}.vl-kv .tip-v{color:var(--text);overflow-wrap:anywhere}
+.vl-scroll{max-height:min(46vh,420px);overflow:auto;margin:0 0 10px}
+.vl-what{margin:0;color:var(--text-3)}
+.vl-p{font-size:12.5px;line-height:1.5;margin:0 0 10px;color:var(--text-2)}
+.vl-set{width:100%;border-collapse:collapse;font-size:12px;margin:0 0 10px}
+.vl-set th{text-align:left;font-weight:600;color:var(--text-3);font-size:11px;padding:4px 6px;border-bottom:1px solid var(--line)}
+.vl-set th.num{text-align:right}
+.vl-set td{padding:4px 6px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.vl-file{font-size:12px;margin:8px 0 4px;overflow-wrap:anywhere}
+.vl-diff{margin:0 0 8px;padding:8px 10px;background:var(--bg-sub);border:1px solid var(--line);border-radius:8px;font:11px/1.5 var(--num);white-space:pre;overflow:auto;max-height:240px}
+.vl-diff .up{color:var(--up)}.vl-diff .down{color:var(--down)}.vl-diff .mut{color:var(--text-3)}
+.vl-miss{margin:6px 0 10px;padding-left:18px;font-size:12.5px;line-height:1.5}
 /* the News check card on a strategy's own page */
 .nc-detail .nc-row{padding:12px 0;border-top:1px solid var(--line)}
 .nc-detail .nc-row:first-child{padding-top:2px;border-top:0}

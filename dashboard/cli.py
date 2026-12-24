@@ -9,7 +9,7 @@ from typing import List, Optional
 
 from . import (__version__, backtest, costs as costs_mod, dashboard, data, deployments, exits, floor_odds,
                lessons, library, markets, nearby, newsgate, paper, pauses, pooled, random_entry, review, risk, share, spec, state,
-               trader, universes, variants)
+               trader, universes, variants, versions)
 
 
 def _print(obj) -> None:
@@ -503,10 +503,16 @@ def cmd_promote(args) -> None:
     else:
         if not args.venue:
             raise SystemExit("--venue is needed for real money: which exchange or broker it trades on")
-        paper.check_ready(args.name, args.symbol, state.load_config(), args.anyway)
+        ready = paper.check_ready(args.name, args.symbol, state.load_config(), args.anyway, venue=args.venue)
         res = deployments.go_live(args.name, args.symbol, args.venue, args.account, args.approval,
-                                  tags=state.agent_tags())
-    _print({"promoted": res, "running": deployments.for_strategy(args.name, args.symbol)})
+                                  tags=state.agent_tags(), checked=ready["track"].get("fingerprint"))
+    st = versions.status(res)
+    _print({"promoted": res, "running": deployments.for_strategy(args.name, args.symbol), "version": st,
+            "says": (f"It runs version {st['short']}, the rules it was "
+                     + ("tested on paper with" if args.to == "live" else "started with")
+                     + ". An edit to its files reaches it only when the user switches it "
+                       "(opentradingagents version-switch)."
+                     + (" " + st["says"] if st.get("edited") else ""))})
 
 
 def cmd_news_check(args) -> None:
@@ -566,7 +572,54 @@ def cmd_discard(args) -> None:
 
 
 def cmd_deployments(args) -> None:
-    _print({"deployments": deployments.summary()})
+    rows = versions.annotate(deployments.summary())
+    edited = [f"{r['strategy']} {r['symbol']}" for r in rows
+              for d in ([r["paper"]] if r.get("paper") else []) + r["live"]
+              if (d.get("version") or {}).get("edited")]
+    problems = [f"{r['strategy']} {r['symbol']}" for r in rows
+                for d in ([r["paper"]] if r.get("paper") else []) + r["live"]
+                if (d.get("version") or {}).get("problem")]
+    says = (f"{len(rows)} running. Each runs the version it was locked to (see `version` on each row)."
+            + (f" Edited since they started, still on their locked version: {', '.join(sorted(set(edited)))}."
+               f" Tell the user; `opentradingagents version-diff <name> --symbol <SYMBOL>` shows what changed."
+               if edited else "")
+            + (f" Opens no new trades, its saved copy cannot be used: {', '.join(sorted(set(problems)))}."
+               if problems else ""))
+    _print({"deployments": rows, "says": says})
+
+
+def cmd_version_diff(args) -> None:
+    """The version a running strategy is locked to, against its files now, line by line."""
+    _print(versions.diff(args.name, args.symbol, "live" if args.venue else "paper", args.venue))
+
+
+def cmd_version_switch(args) -> None:
+    """Make a running strategy trade its edited files. Paper restarts its record from now; live
+    goes through the checks of going live for this exact version."""
+    try:
+        res = versions.switch(args.name, args.symbol, "live" if args.venue else "paper", args.venue,
+                              state.load_config(), anyway=args.anyway, confirmed=args.confirm_switch,
+                              tags=state.agent_tags())
+    except versions.SwitchRefused as e:
+        _print({"error": str(e), "switched": False, "missing": e.missing, "says": str(e)})
+        sys.exit(2)
+    _print(res)
+
+
+def cmd_version_lock(args) -> None:
+    """Show, or switch on or off, the lock that keeps a running strategy on the version it started with."""
+    if args.on == args.off:   # neither (or both): show
+        cfg = state.load_config()
+        on = versions.enabled(cfg)
+        _print({"lock_version": on, "says": "On: a running strategy trades the version it started with until "
+                                             "you switch it." if on else
+                "Off: paper follows the files; a live row follows them only where the user agreed."})
+        return
+    try:
+        _print(versions.set_lock(bool(args.on), confirmed=args.confirm_switch, tags=state.agent_tags()))
+    except versions.SwitchRefused as e:
+        _print({"error": str(e), "missing": e.missing, "says": str(e)})
+        sys.exit(2)
 
 
 def cmd_agent(args) -> None:
@@ -880,7 +933,7 @@ def cmd_deactivate(args) -> None:
 
 
 def cmd_active(args) -> None:
-    _print(dashboard.watched())
+    _print(deployments.listed(dashboard.watched()))
 
 
 def _emit_review(report, text: bool) -> None:
@@ -1079,6 +1132,27 @@ def build_parser() -> argparse.ArgumentParser:
                     help="ask before every order, or let it trade on its own")
     sp.add_argument("--anyway", action="store_true",
                     help="go live even though the forward test is not ready yet")
+
+    sp = add("version-diff", cmd_version_diff,
+             "what changed in a running strategy's files since the version it is locked to")
+    sp.add_argument("name")
+    sp.add_argument("--symbol", required=True)
+    sp.add_argument("--venue", help="the live row at this venue (default: the paper row)")
+    sp = add("version-switch", cmd_version_switch,
+             "make a running strategy trade its edited files (paper restarts its record; live is checked)")
+    sp.add_argument("name")
+    sp.add_argument("--symbol", required=True)
+    sp.add_argument("--venue", help="switch the live row at this venue (default: the paper row)")
+    sp.add_argument("--confirm-switch", action="store_true", help="required, after the user said yes")
+    sp.add_argument("--anyway", action="store_true",
+                    help="live only: switch although the backtest or the paper record of this version is not "
+                         "there yet, after the user read that")
+    sp = add("version-lock", cmd_version_lock,
+             "whether running strategies stay on the version they started with (on by default)")
+    sp.add_argument("--on", action="store_true", help="lock every row that follows the files to them as they are now")
+    sp.add_argument("--off", action="store_true", help="paper follows the files again (live needs --confirm-switch)")
+    sp.add_argument("--confirm-switch", action="store_true",
+                    help="with --off while anything runs live, after the user said yes")
 
     sp = add("news-check", cmd_news_check, "the optional news check before paper or live: what to look for, "
                                            "or record what you found")

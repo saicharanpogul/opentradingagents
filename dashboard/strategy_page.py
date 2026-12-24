@@ -105,6 +105,11 @@ def info(name: str) -> Dict:
     _, body = spec.read_front_matter(folder / "strategy.md")
     run, runs_count = _run_summary(s.name)
     rows = [r for r in deployments.summary() if r["strategy"] == s.name]
+    try:   # each running row's locked version and whether the files were edited since
+        from . import versions
+        versions.annotate(rows)
+    except Exception:  # noqa: BLE001 - a read-only page must not break on this
+        pass
     try:
         cfg = state.load_config()
         default_source = cfg["data"]["source"]
