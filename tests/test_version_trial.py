@@ -3,11 +3,12 @@ that runs now, from the same candle, never trades, and ends by keep (through the
 drop. All offline: the fake adapter and made-up candles, as in test_versions."""
 import json
 import shutil
+import time
 from pathlib import Path
 
 import pytest
 
-from dashboard import (backtest, cli, deployments, exits, state, trader, variants, version_trial,
+from dashboard import (backtest, cli, deployments, exits, signals, state, trader, variants, version_trial,
                        versions)
 from dashboard.adapters import fake
 
@@ -157,17 +158,31 @@ def test_the_current_version_trades_live_while_the_candidate_stays_on_paper(stra
     assert set(version_trial.open_for(NAME, SYM)["candidate"]) == {"fingerprint", "paper_only"}
 
 
-def test_the_engine_refuses_an_entry_of_a_candidate_version(strat, conn):
+@pytest.mark.parametrize("side", ["long", "short"])
+@pytest.mark.parametrize("mode", ["auto", "ask"])
+def test_the_engine_refuses_an_entry_of_a_candidate_version(strat, conn, side, mode):
+    """With a signal as the engine really makes it (signals.make), not a hand-written one."""
     deployments.send_to_paper(NAME, SYM)
     deployments.go_live(NAME, SYM, conn, approval="auto")
     _write(strat, d=1)
     cand = version_trial.start(NAME, SYM)["trial"]["candidate"]["fingerprint"]
     t = trader.Trader(state.load_config())
-    sig = {"id": "x1", "strategy": NAME, "symbol": SYM, "action": "long", "stop": 1.0, "target": 999.0,
-           "price": tv.CANDLES[-1]["close"], "expires_at": 9e12, "fingerprint": cand, "bar_ts": 1}
-    ev = t.handle_signal(sig, {"connection": conn, "mode": "auto"}, {"allow_short": True})
+    px, d = tv.CANDLES[-1]["close"], 1 if side == "long" else -1
+    sig = {**signals.make(NAME, "0.1.0", SYM, 3_600_000, "1h", int(time.time() * 1000) - 3_600_000, side, px,
+                          px * (1 - d * 0.01), px * (1 + d * 0.02), "t"), "fingerprint": cand}
+    ev = t.handle_signal(sig, {"connection": conn, "mode": mode}, {"allow_short": True})
     assert ev["event"] == "skipped" and "never places a real order" in ev["reason"]
-    assert t.positions() == {}
+    assert t.positions() == {} and state.read_json(trader.APPROVALS, {}) == {}
+
+
+def test_only_an_exit_of_a_candidate_passes_the_guard(strat):
+    deployments.send_to_paper(NAME, SYM)
+    _write(strat, d=1)
+    cand = version_trial.start(NAME, SYM)["trial"]["candidate"]["fingerprint"]
+    base = {"strategy": NAME, "symbol": SYM, "fingerprint": cand}
+    assert version_trial.blocks({**base, "action": "exit"}) is None
+    for action in ("enter_long", "enter_short", "something new", None):
+        assert version_trial.blocks({**base, "action": action}), action
 
 
 def test_no_door_moves_a_row_to_the_candidate_while_the_trial_runs(strat, conn, monkeypatch):

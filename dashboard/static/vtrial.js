@@ -28,9 +28,9 @@ export function vtTrialLine(strategy, symbol){
   if (!t || !t.running) return "";
   const tip = `<span class="htip" role="tooltip"><span class="tip-h">Side by side on paper</span><span class="tip-kv">`
     + `<span class="tip-k">Current</span><span class="tip-v">${esc(t.current)}</span>`
-    + `<span class="tip-k">Candidate</span><span class="tip-v">${esc(t.candidate)}</span>`
+    + `<span class="tip-k">New</span><span class="tip-v">${esc(t.candidate)}</span>`
     + `<span class="tip-k">Since</span><span class="tip-v">${esc(vtDay(t.since))}</span></span>`
-    + `<span class="tip-note">${esc(t.changes || "")}</span><span class="tip-next">The candidate never places a real order.</span></span>`;
+    + `<span class="tip-note">${esc(t.changes || "")}</span><span class="tip-next">The new one never places a real order.</span></span>`;
   return `<div class="nc-line nc-accent vt-line has-tip" tabindex="0">${VT_ICON}<span>Old vs new on paper</span>`
     + `<span class="nc-n">${esc(t.current)} vs ${esc(t.candidate)}</span>${tip}</div>`;
 }
@@ -75,10 +75,18 @@ function vtVerdictTag(v){
     + `<span class="tip-kv">${kv.map(([k, x]) => `<span class="tip-k">${esc(k)}</span><span class="tip-v">${esc(x)}</span>`).join("")}</span>`
     + `<span class="tip-note">Only trades that differ count. Too early under 20; then better or worse once the gap in R is 3 times its noise.</span></span></span>`;
 }
+/* the verdict in a few plain words; the rule and its numbers are in the tag's hover, and the CLI says it in full */
+function vtShort(v){
+  v = v || {};
+  const r = x => isNum(x) ? `${x > 0 ? "+" : ""}${x.toFixed(1)}R` : DASH;
+  const word = {better: "The new version is doing better, by more than luck explains.", worse: "The new version is doing worse, by more than luck explains.",
+    no_clear_difference: "This could still be luck."}[v.state];
+  return word ? `${word} Trades only one of them made: new ${r(v.candidate_r)}, current ${r(v.current_r)}.` : (v.says || "");
+}
 function vtTable(c){
   const a = c.current || {}, b = c.candidate || {};
   return `<table class="vt-tab"><thead><tr><th></th><th class="num">Current <span class="vt-id">${esc(a.short || "")}</span></th>`
-    + `<th class="num">Candidate <span class="vt-id">${esc(b.short || "")}</span></th></tr></thead><tbody>${vtRows(c)}</tbody></table>`;
+    + `<th class="num">New <span class="vt-id">${esc(b.short || "")}</span></th></tr></thead><tbody>${vtRows(c)}</tbody></table>`;
 }
 function vtFoot(c){
   const v = c.verdict || {}, d = isNum(v.differing) ? v.differing : 0;
@@ -105,7 +113,7 @@ export function vtTrialPanel(strategy, symbol){
   }
   if (!run){
     const v = last.verdict || {}, lz = last.lesson || {};
-    return wrap(`<p class="vl-p">Last trial <b>${esc(last.status || "")}</b> on ${esc(vtDay(last.ended_at))}. ${esc(v.says || "")}</p>`
+    return wrap(`<p class="vl-p">Last trial <b>${esc(last.status || "")}</b> on ${esc(vtDay(last.ended_at))}. ${esc(vtShort(v))}</p>`
       + vtTable(last) + vtFoot(last)
       + (lz.text ? `<div class="vt-lesson"><span class="vt-lt">${esc(lz.text)}</span><button class="dbtn vt-small" data-vtlesson="${esc(k)}"${st.lessonDone ? " disabled" : ""}>${st.lessonDone ? "Added" : "Add as lesson"}</button></div>` : "")
       + (edited ? `<button class="dbtn vt-small vt-again" data-vtstart="${esc(k)}"${st.busy ? " disabled" : ""}>Start a new one</button>` : ""), vtVerdictTag(v));
@@ -113,8 +121,8 @@ export function vtTrialPanel(strategy, symbol){
   const v = run.verdict || {};
   const notes = (run.notes || []).map(n => `<p class="vl-p vt-note">${esc(n)}</p>`).join("");
   const body = (run.problem ? `<p class="vl-p down">${esc(run.problem)}</p>` : vtTable(run) + vtFoot(run))
-    + `<p class="vl-p vt-says">${esc(v.says || "")}</p>${notes}`
-    + `<div class="vt-acts"><button class="dbtn" data-vtend="keep|${esc(k)}"${st.busy ? " disabled" : ""}>Keep candidate</button>`
+    + `<p class="vl-p vt-says">${esc(vtShort(v))}</p>${notes}`
+    + `<div class="vt-acts"><button class="dbtn" data-vtend="keep|${esc(k)}"${st.busy ? " disabled" : ""}>Keep new version</button>`
     + `<button class="dbtn" data-vtend="drop|${esc(k)}"${st.busy ? " disabled" : ""}>Drop</button></div>`;
   return wrap(body, vtVerdictTag(v));
 }
@@ -134,12 +142,12 @@ async function vtStart(strategy, symbol){
 }
 function vtEnd(outcome, strategy, symbol){
   const st = VT.by[vtKey(strategy, symbol)] || {}, run = ((st.data || {}).trials || []).find(x => x.status === "running") || {};
-  const v = (run.verdict || {}).says || "";
+  const v = vtShort(run.verdict);
   const keep = outcome === "keep";
-  askConfirm({title: keep ? `Keep the candidate of ${strategy}?` : `Drop the candidate of ${strategy}?`,
+  askConfirm({title: keep ? `Keep the new version of ${strategy}?` : `Drop the new version of ${strategy}?`,
     ok: keep ? "Keep and switch paper" : "Drop it", cancel: "Not now",
     body: `<div class="vl-view"><p class="vl-p"><b>The trial says:</b> ${esc(v)}</p><p class="vl-p">${keep
-      ? "Paper switches to the candidate and its paper record starts again from now. Live trading does not change; it moves only with its own checks."
+      ? "Paper switches to the new version and its paper record starts again from now. Live trading does not change; it moves only with its own checks."
       : "Nothing that runs changes."} The record of the trial stays.</p></div>`,
     onOk: async () => {
       st.busy = true; vtRepaint(strategy, symbol);

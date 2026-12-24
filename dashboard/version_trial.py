@@ -61,7 +61,7 @@ import unicodedata
 from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import backtest, costs as costs_mod, exits, fingerprint, state, versions
+from . import backtest, costs as costs_mod, exits, fingerprint, signals, state, versions
 
 FILE = "version_trials.json"
 #: Closed trades that differ between the two before any verdict but "too early".
@@ -259,9 +259,9 @@ def tries() -> List[Dict]:
 
 def blocks(sig: Dict) -> Optional[str]:
     """Why the trading engine must not act on this signal, or None. An entry of a version that is
-    an open trial's candidate on that market never reaches a venue. Exits pass: an exit can only
-    close what is already held."""
-    if (sig.get("action") or "") not in ("long", "short", "buy", "sell"):
+    an open trial's candidate on that market never reaches a venue. Only an exit passes, since it
+    can only close what is already held; any other action, known or not, counts as an entry."""
+    if sig.get("action") == signals.ACTIONS["flat"]:
         return None
     fp, name, sym = sig.get("fingerprint"), sig.get("strategy"), (sig.get("symbol") or "").upper()
     if not fp:

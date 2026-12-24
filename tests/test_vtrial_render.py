@@ -85,7 +85,7 @@ def test_each_state_of_the_panel_and_the_card_line(tmp_path):
     assert "Could not read the trial" in out["error"] and "Nothing has changed" in out["error"]
     assert "Start side by side" in out["empty"] and "never places a real order" in out["empty"]
     r = out["running"]
-    assert "Current" in r and "Candidate" in r and "aaaa1111" in r and "bbbb2222" in r
+    assert "Current" in r and ">New <" in r and "Candidate" not in r and "aaaa1111" in r and "bbbb2222" in r
     assert "+3.20%" in r and "+4.00%" in r and "4.1%" in r and "55%" in r
     assert "too early<span" in r
     assert 'data-vtend="keep|sample-trend|ZEPHUSDT"' in r and 'data-vtend="drop|sample-trend|ZEPHUSDT"' in r
