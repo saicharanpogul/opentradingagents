@@ -13,6 +13,7 @@ import {S, ago, fmtDay, fmtDT, fmtP, fmtUsd, fmtUsdS} from "./state.js";
 import {liveDetail, runningBannerFor, themedSelect} from "./desk-v3.js";
 import {nearbyCard} from "./nearby.js";
 import {versionLine} from "./version.js";
+import {vtTrialPanel} from "./vtrial.js";
 
 /* What is open, and what the server said about it. Kept beside D rather than in it so a
    Desk reload does not drop the page the user is reading. */
@@ -987,6 +988,7 @@ export function paperDetail(t, run, cmp){
   ${head}
   <div class="btv-chips">${chips}</div>${versionLine(t.strategy, t.symbol, "paper")}
   ${tiles}
+  ${vtTrialPanel(t.strategy, t.symbol)}
   ${now3}
   ${eqCard}
   ${paperSplit(t, run, cmp)}

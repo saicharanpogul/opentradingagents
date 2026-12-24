@@ -84,6 +84,12 @@ __NEWS__
 // the real version line (version.js), in its own scope so its helpers cannot clash
 const {versionLine} = (() => { __VERSION__
  return {versionLine}; })();
+// the real side-by-side trial (vtrial.js), in its own scope; its fetches answer "no trial"
+const {vtTrialLine, vtTrialPanel} = (() => {
+ const getJSON = () => Promise.resolve({trials: []}), post = () => Promise.resolve({});
+ const deskLoad = () => Promise.resolve(), deskSay = () => {}, loadState = () => {};
+ __VTRIAL__
+ return {vtTrialLine, vtTrialPanel}; })();
 // the shared cost helper lives in desk.js (imported by desk-v3.js); mirror it here, as the harness
 // stubs desk.js rather than inlining it
 const costed = r => { const c = r && r.costs; return !!c && ((+c.fee_bps || 0) > 0 || (+c.slippage_bps || 0) > 0); };
@@ -162,7 +168,7 @@ def news_source() -> str:
 def render(page, d, tmp_path) -> dict:
     src = (HARNESS
            .replace("__NEWS__", news_source())
-           .replace("__VERSION__", module("version"))
+           .replace("__VERSION__", module("version")).replace("__VTRIAL__", module("vtrial"))
            .replace("__DESKV3__", module("desk-v3"))
            .replace("__PAGE__", json.dumps(page))
            .replace("__D__", json.dumps(d))

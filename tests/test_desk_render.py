@@ -61,6 +61,12 @@ __NEARBY__
 // the real version line (version.js), in its own scope so its helpers cannot clash
 const {versionLine} = (() => { __VERSION__
  return {versionLine}; })();
+// the real side-by-side trial (vtrial.js), in its own scope; its fetches answer "no trial"
+const {vtTrialLine, vtTrialPanel} = (() => {
+ const getJSON = () => Promise.resolve({trials: []}), post = () => Promise.resolve({});
+ const deskLoad = () => Promise.resolve(), deskSay = () => {}, loadState = () => {};
+ __VTRIAL__
+ return {vtTrialLine, vtTrialPanel}; })();
 __DESK__
 __DETAIL__
 Object.assign(D, __STATE__);
@@ -170,7 +176,7 @@ def render(stages, runs, paper, deps, state, tmp_path, feed="", teaser=None, err
     src = (HARNESS
            .replace("__DESK__", desk_source())
            .replace("__NEARBY__", module("nearby"))
-           .replace("__VERSION__", module("version"))
+           .replace("__VERSION__", module("version")).replace("__VTRIAL__", module("vtrial"))
            .replace("__DETAIL__", detail_source())
            .replace("__BT_DETAIL__", json.dumps(bt_detail) if bt_detail else "null")
            .replace("__PAPER_DETAIL__", json.dumps(paper_detail) if paper_detail else "null")

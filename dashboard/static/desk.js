@@ -261,6 +261,12 @@ export function claudeLine(e){
     const q = e.text ? `: “${esc(trim(String(e.text), 80))}”` : "";
     return caIcon(tone) + caKw(verb, tone) + q;
   }
+  if (e.event === "version_trial"){
+    // old against new on paper (vtrial.js): started, kept (paper switched) or dropped
+    const k = e.event_kind, tone = k === "dropped" ? "mut" : "accent";
+    const verb = k === "kept" ? "Kept the new version" : k === "dropped" ? "Dropped the new version" : "Started old vs new";
+    return caIcon(tone) + caKw(verb, tone) + sym + strat;
+  }
   if (e.event === "deployment"){
     const k = e.event_kind || e.kind;
     if (k === "paper") return caIcon("accent") + `Put${sym} ${caKw("on paper", "accent")}` + strat;

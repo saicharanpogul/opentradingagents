@@ -949,12 +949,14 @@ def test_claude_type_maps_each_event_kind(tmp_path):
     fn = re.search(r"function claudeType\(e\)\{.*?\n\}", dv, re.S).group(0)
     cases = [{"event": "built"}, {"event": "backtest"}, {"event": "deployment", "event_kind": "paper"},
              {"event": "deployment", "event_kind": "live"}, {"event": "deployment", "event_kind": "stopped"},
-             {"event": "trade_settings"}, {"event": "limits_set"}, {"event": "kill_switch"}]
+             {"event": "trade_settings"}, {"event": "limits_set"}, {"event": "kill_switch"},
+             {"event": "version_trial", "event_kind": "started"}]
     harness = fn + "\nconsole.log(JSON.stringify(%s.map(claudeType)));" % json.dumps(cases)
     f = tmp_path / "ct.js"; f.write_text(harness)
     r = subprocess.run(["node", str(f)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
-    assert json.loads(r.stdout) == ["build", "backtest", "paper", "live", "live", "trade settings", "limits", "kill"]
+    assert json.loads(r.stdout) == ["build", "backtest", "paper", "live", "live", "trade settings", "limits", "kill",
+                                     "trial"]
 
 
 def test_claude_action_detail_page():

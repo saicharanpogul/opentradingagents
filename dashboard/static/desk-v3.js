@@ -15,6 +15,7 @@ import {S, active, ago, fmtClock, fmtDT, fmtP, fmtUsd, fmtUsdS, itip, sigLog} fr
 import {D, agentIcon, agentOf, claudeLine, costed, isClaudeAction, paperReady, stratHref} from "./desk.js";
 import {newsActivityLine, newsCardLine} from "./newscheck.js";
 import {versionLine} from "./version.js";
+import {vtTrialLine} from "./vtrial.js";
 import {accountLabel, accountStanding, brandsOf, conns, exName, markHTML, stakesTag, venueOf} from "./trading.js";
 import {lessonsCardHTML, lessonsEnsure, lessonsKeepForm} from "./lessons.js";
 
@@ -1585,7 +1586,7 @@ function paperCard(r, byStrat, pos){
     <div class="gh"><a class="snm" href="${stratHref(r.strategy, r.symbol)}">${esc(r.strategy)}</a> <span class="sy">${esc(shortSym(r.symbol))}</span><span class="rpill ${pcls} has-tip tip-r pc-pill">${pw}${pillTip}</span></div>
     <div class="pr-prog has-tip"><div class="pbar"><i style="width:${r.fill.toFixed(0)}%"></i></div><div class="pr-progl">${esc(prog)}</div>${progTip}</div>
     ${dotsRow || hold || ref ? `<div class="pc-foot">${dotsRow}${hold}${ref}</div>` : ""}
-    ${nums}${newsCardLine(byStrat[r.strategy])}${versionLine(r.strategy, r.symbol, "paper")}${cardSpark(ps)}
+    ${nums}${newsCardLine(byStrat[r.strategy])}${versionLine(r.strategy, r.symbol, "paper")}${vtTrialLine(r.strategy, r.symbol)}${cardSpark(ps)}
   </div>`;
 }
 
@@ -2045,6 +2046,7 @@ export function claudeType(e){
   if (e.event === "limits_set") return "limits";
   if (e.event === "kill_switch") return "kill";
   if (typeof e.event === "string" && e.event.indexOf("lesson") === 0) return "lesson";
+  if (e.event === "version_trial") return "trial";
   if (e.event === "news_check") return "news";
   return "other";
 }
@@ -2297,7 +2299,7 @@ function claudePage(){
    in the node's corner, not the main mark. Titles are clean: a verb plus the strategy and a market
    chip, never the same "backtest ETHUSDT strategy" twice in title and subtitle. */
 const CP_WORD = {build: "Built", backtest: "Backtest", paper: "Paper", live: "Live",
-  "trade settings": "Mode", limits: "Limits", kill: "Kill switch", news: "News check", lesson: "Lesson", other: "Change"};
+  "trade settings": "Mode", limits: "Limits", kill: "Kill switch", news: "News check", lesson: "Lesson", trial: "Old vs new", other: "Change"};
 // what a deployment did: stopping and removing are not "Live" and "Paper", they are the end of them
 const cpEnd = e => { const k = e.event === "deployment" ? (e.event_kind || e.kind) : ""; return k === "stopped" || k === "discarded" ? k : ""; };
 const cpWord = (e, t) => ({stopped: "Stopped", discarded: "Removed"})[cpEnd(e)] || CP_WORD[t] || t;
@@ -2312,6 +2314,7 @@ const CP_GLYPH = {
   limits: _g('<path d="M7 2.3 11 3.8v3.4c0 2.4-1.7 3.7-4 4.6-2.3-.9-4-2.2-4-4.6V3.8z"/>'),  // shield
   kill: _g('<path d="M7 2.3v4.3"/><path d="M4 4.4a4.6 4.6 0 1 0 6 0"/>'),  // power
   lesson: _g('<path d="M4 2.5h6v9l-3-1.8-3 1.8z"/>'),  // a bookmark
+  trial: _g('<rect x="2" y="3" width="4.2" height="8" rx="1"/><rect x="7.8" y="3" width="4.2" height="8" rx="1"/>'),  // two side by side
   news: _g('<rect x="2" y="2.5" width="10" height="9" rx="1.3"/><path d="M4 5.3h6M4 7.3h6M4 9.3h3.5"/>'),  // a notice
 };
 function cpTone(e, t){
@@ -2323,6 +2326,7 @@ function cpTone(e, t){
   if (t === "news") return (e.result === "clear" || e.decision === "go") ? "up" : e.decision === "reject" ? "down" : "warn";
   if (t === "build" || t === "paper" || t === "limits") return "accent";
   if (t === "lesson") return e.event === "lesson_removed" ? "mut" : "accent";
+  if (t === "trial") return e.event_kind === "dropped" ? "mut" : "accent";
   return "mut";
 }
 // the action node, tinted by outcome, with the agent's real brand mark as a small corner badge on a
@@ -2333,7 +2337,7 @@ function cpNode(e, t){
 }
 // a mode change reads like a backtest: verb + strategy + market chip + one mode badge, e.g.
 // "Mode coppock-curve-turn ONDO AUTO" (not "Switched ONDOUSDT to auto coppock-curve-turn AUTO")
-const CP_STRAT_TYPES = new Set(["build", "backtest", "paper", "live", "trade settings", "news"]);
+const CP_STRAT_TYPES = new Set(["build", "backtest", "paper", "live", "trade settings", "news", "trial"]);
 // the clean title: a verb plus strategy + market chip for a strategy action; for the settings / limits
 // / kill events (no strategy) keep claudeLine's own readable sentence instead of a bare verb
 function cpTitle(e, t){
