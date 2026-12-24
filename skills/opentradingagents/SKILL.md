@@ -395,6 +395,19 @@ $CLI version-switch <strategy> --symbol BTCUSDT --venue <connection> --confirm-s
 5. A row that "opens no new trades" lost its saved copy. Exits keep running. Tell the user; a
    discard and a fresh start fix it.
 
+**Not sure the edit helps? Run it side by side first.** Instead of switching, offer a trial:
+`$CLI version-trial start <strategy> --symbol BTCUSDT` runs the edited files on paper next to the
+version that runs, from the next candle, with the same costs and size. It never places a real
+order and it counts as a try in the luck check. `$CLI version-trial status <strategy> --symbol
+BTCUSDT` gives both sides (trades, return after costs, worst drop, win rate), how many trades
+were alike and how many differ, and a verdict: "too early to tell" until 20 closed trades differ,
+then better or worse only at a gap of 3 times its noise, else no clear difference. Quote the
+verdict's `says` as it is; never call "no clear difference" a win. End it with `--drop`, or with
+`--keep --confirm-switch` after the user's yes (paper moves to the edit, live does not; move live
+with `version-switch --venue` once paper is ready). Either way it prints a lesson line; add it
+with the command it gives if it would change a later decision. Do not edit the files again while
+a trial runs: keep needs the files to be the candidate.
+
 `execution.lock_version: false` (`$CLI version-lock --off`) makes paper rows follow the files
 again. A live row follows the files only with `--confirm-switch`, after the user's yes. Never
 turn the lock off to get an edit past the switch.

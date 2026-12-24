@@ -11,6 +11,19 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
 ## [Unreleased]
 
 ### Added
+- Old against new: `version-trial start <name> --symbol X` runs a strategy's edited files on paper
+  next to the version that runs now, from the same candle, with the same market, timeframe, costs
+  and size, so the change is measured by itself and not mixed with a new market. The candidate
+  gets its own locked copy (the same one `versions/` keeps) and its own record in
+  `version_trials.json`; it is never a deployment row, the doors that switch a row refuse it while
+  the trial runs, and the trading engine refuses an entry of it, so it never places a real order,
+  also when the current version trades live. `version-trial status` compares trades, return after
+  costs, worst drop, win rate, the trades alike and the ones that differ, with a verdict: too
+  early until 20 closed trades differ, then better or worse only when the gap in R is 3 times its
+  noise, else no clear difference. Starting one counts as a try in the luck check. `version-trial
+  end --drop`, or `--keep --confirm-switch` (switches paper through `version-switch`; live does not
+  move). Both keep the record and offer a lesson line. The paper card shows a running trial and
+  the strategy's paper detail a compact side by side with Keep and Drop.
 - A **lessons** list: a short, editable note of what past work taught, so an agent reads it
   before building the next strategy instead of repeating a dead end. `opentradingagents lessons`
   lists; `--add "text"` (with `--about` and `--strategy`), `--edit ID "text"` and `--remove ID`
