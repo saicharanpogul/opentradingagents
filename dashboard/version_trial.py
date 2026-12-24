@@ -79,64 +79,73 @@ _STATUS = ("running", "kept", "dropped")
 
 # ------------------------------------------------------------------ plain text and commands
 
-#: What a summary may show of a setting, by type: a value only when it is a finite number, a
-#: true or false, or one short token; a name only when it is one short token. Anything else (text
-#: with spaces, a list, a long string, a lookalike character) is shown as fixed words, with no part
-#: of it, because later agents read the summary in a lesson and a file must not speak to them.
-_TOKEN = re.compile(r"[A-Za-z0-9_.-]{1,24}")
-_NAME = re.compile(r"[A-Za-z0-9_.-]{1,32}")
+#: What a summary may show of a setting. A value only when it is a finite number or a true or
+#: false: every string, list or other value reads "text changed", with no part of it. A name only
+#: when it is one of the settings the fingerprint reads, or a key the current locked version
+#: already has: anything else reads "a setting". Later agents read the summary in a lesson, so a
+#: strategy file must not be able to put words in it, not even one word.
+_NAME = re.compile(r"[A-Za-z0-9_.-]{1,32}")      # also for the strategy, market and timeframe ids
+NAME_MAX = 32
 MAX_SETTINGS = 4
 TEXT_CHANGED = "text changed"
 
 
-def safe_value(v: Any) -> Optional[str]:
-    """The value as shown, or None when only "text changed" may be said of it."""
+def safe_value(v: Any) -> Any:
+    """The value itself when it may be shown (a finite number, true or false), else None."""
     if isinstance(v, bool):
-        return "true" if v else "false"
-    if isinstance(v, int):
-        return str(v) if abs(v) < 10 ** 15 else None
-    if isinstance(v, float):
-        return f"{v:g}" if math.isfinite(v) else None
-    if isinstance(v, str) and _TOKEN.fullmatch(v):
         return v
-    if v == "(not set)":        # versions.changes: the setting is missing on that side
-        return "unset"
+    if isinstance(v, int):
+        return v if abs(v) < 10 ** 15 else None
+    if isinstance(v, float):
+        return v if math.isfinite(v) else None
     return None
 
 
-def safe_name(n: Any) -> str:
-    return n if isinstance(n, str) and _NAME.fullmatch(n) else "a setting"
+def known_names(s: Any) -> frozenset:
+    """The setting names a summary may show: the fingerprint's own settings, and each key the
+    given (current, locked) version has under them. None (a version that cannot be read) gives none."""
+    if s is None:
+        return frozenset()
+    out = set(fingerprint.SETTINGS)
+    for k in fingerprint.SETTINGS:
+        v = getattr(s, k, None)
+        if isinstance(v, dict):
+            out.update(f"{k}.{kk}" for kk in v if isinstance(kk, str))
+    return frozenset(n for n in out if len(n) <= NAME_MAX)
 
 
-def change_items(ch: Dict) -> Dict:
-    """What the candidate changed, reduced to what may be shown: each setting as a safe name and
-    its old and new value (None for "text changed"), at most ``MAX_SETTINGS``, and whether code was
-    edited. Run on what ``versions.changes`` found, and again on whatever a stored record holds."""
-    raw = ch.get("settings") if isinstance(ch, dict) else None
-    raw = raw if isinstance(raw, list) else []
+def change_items(ch: Any, known: frozenset) -> Dict:
+    """What the candidate changed, reduced to what may be shown: each setting as a known name or
+    "a setting", its old and new value (None for "text changed"), at most ``MAX_SETTINGS``, and
+    whether code was edited. Run on what ``versions.changes`` found, and again on a stored record."""
+    ch = ch if isinstance(ch, dict) else {}
+    raw = ch.get("settings") if isinstance(ch.get("settings"), list) else []
     items = []
     for x in raw[:MAX_SETTINGS]:
         x = x if isinstance(x, dict) else {}
-        items.append({"setting": safe_name(x.get("setting")), "old": safe_value(x.get("old")),
-                      "new": safe_value(x.get("new"))})
-    more = max(0, len(raw) - MAX_SETTINGS) + (int(ch.get("more") or 0) if isinstance(ch.get("more"), int)
-                                              and not isinstance(ch.get("more"), bool) and 0 <= ch["more"] < 10 ** 6 else 0)
-    code = ch.get("code") if isinstance(ch, dict) else None
-    return {"settings": items, "more": more, "code": bool(code)}
+        n = x.get("setting")
+        items.append({"setting": n if isinstance(n, str) and n in known else "a setting",
+                      "old": safe_value(x.get("old")), "new": safe_value(x.get("new"))})
+    m = ch.get("more")
+    more = max(0, len(raw) - MAX_SETTINGS) + (m if isinstance(m, int) and not isinstance(m, bool) and 0 <= m < 10 ** 6 else 0)
+    return {"settings": items, "more": more, "code": bool(ch.get("code"))}
+
+
+def _shown(v: Any) -> str:
+    return ("true" if v else "false") if isinstance(v, bool) else f"{v:g}" if isinstance(v, float) else str(v)
 
 
 def describe(items: Dict) -> str:
-    """The one line for a change, made only from ``change_items``. The only helper that writes it."""
-    items = change_items(items)
+    """The one line for a change, made only from what ``change_items`` returned."""
     parts = []
-    for x in items["settings"]:
+    for x in items.get("settings") or []:
         if x["old"] is None or x["new"] is None:
             parts.append(f"{x['setting']} {TEXT_CHANGED}")
         else:
-            parts.append(f"{x['setting']} {x['old']} to {x['new']}")
-    if items["more"]:
+            parts.append(f"{x['setting']} {_shown(x['old'])} to {_shown(x['new'])}")
+    if items.get("more"):
         parts.append(f"and {items['more']} more setting{'s' if items['more'] != 1 else ''}")
-    if items["code"]:
+    if items.get("code"):
         parts.append("code edited")
     return "; ".join(parts) if parts else "nothing that changes what it does"
 
@@ -178,7 +187,9 @@ def _clean(rec: Any) -> Optional[Dict]:
                      "label": c.get("label")},
            # the change is kept as items and its line is made again here, so a hand edit of the
            # file cannot put words in it (a stored line on its own is not trusted at all)
-           "change_items": change_items(rec.get("change_items") if isinstance(rec.get("change_items"), dict) else {}),
+           # names are checked against the current locked version as it is on disk now
+           "change_items": change_items(rec.get("change_items"),
+                                        known_names(versions._load_copy(rec["strategy"], cur["fingerprint"])[0])),
            "started_by": rec.get("started_by") if isinstance(rec.get("started_by"), dict) else {}}
     out["changes"] = describe(out["change_items"]) if isinstance(rec.get("change_items"), dict) else "an edit"
     for k in ("ended_at", "outcome", "ended_by", "final", "switch"):
@@ -347,7 +358,7 @@ def start(strategy: str, symbol: str, cfg: Optional[Dict] = None, tags: Optional
     charged = costs_mod.charge(cfg, strategy, symbol)
     costs = {"fee_bps": float(charged["fee_bps"]), "slippage_bps": float(charged["slippage_bps"]),
              "label": charged.get("label")}
-    ch_items = change_items(versions.changes(cur, cand))
+    ch_items = change_items(versions.changes(cur, cand), known_names(cur))
     what = describe(ch_items)
     now = int(time.time())
     with versions.edit_lock():

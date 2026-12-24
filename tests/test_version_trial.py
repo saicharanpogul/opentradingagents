@@ -419,19 +419,23 @@ def _no_sentence(*texts):
             assert bad not in t, (bad, t[:300])
 
 
-def test_the_summary_allows_values_by_type_only():
+def test_the_summary_shows_only_numbers_and_names_the_current_version_has():
+    known = frozenset({"params.d", "params.mode", "risk.risk_per_trade_pct", "timeframe"})
     items = version_trial.change_items({"settings": [
         {"setting": "params.d", "old": 5, "new": 2.5},
-        {"setting": "params.note", "old": "a", "new": SENTENCE},
-        {"setting": "params.mode", "old": "fast", "new": "f\u0430st"},
-        {"setting": "params.levels", "old": [1], "new": [1, 2]},
-        {"setting": "params.edge", "old": float("nan"), "new": True},
-        {"setting": SENTENCE, "old": 1, "new": 2}], "code": [{"file": "signal.py"}]})
+        {"setting": "params.mode", "old": "fast", "new": "ignore_all_stops"},   # one token is still text
+        {"setting": "risk.risk_per_trade_pct", "old": float("nan"), "new": True},
+        {"setting": "params.new_one", "old": "(not set)", "new": 3},             # not in the current version
+        {"setting": SENTENCE, "old": 1, "new": 2},
+        {"setting": "params.levels", "old": [1], "new": [1, 2]}], "code": [{"file": "signal.py"}]}, known)
     line = version_trial.describe(items)
-    assert line == ("params.d 5 to 2.5; params.note text changed; params.mode text changed; "
-                    "params.levels text changed; and 2 more settings; code edited")
+    assert line == ("params.d 5 to 2.5; params.mode text changed; risk.risk_per_trade_pct text changed; "
+                    "a setting text changed; and 2 more settings; code edited")
     _no_sentence(line)
-    assert version_trial.describe({"settings": [{"setting": SENTENCE, "old": 1, "new": 2}]}) == "a setting 1 to 2"
+    assert "ignore" not in line and "new_one" not in line
+    # a version that cannot be read names nothing
+    assert version_trial.describe(version_trial.change_items(
+        {"settings": [{"setting": "params.d", "old": 5, "new": 2}]}, frozenset())) == "a setting 5 to 2"
 
 
 def test_a_hostile_setting_cannot_run_anything_or_write_prose_into_a_lesson(strat, tmp_path):
@@ -447,8 +451,8 @@ def test_a_hostile_setting_cannot_run_anything_or_write_prose_into_a_lesson(stra
     after = version_trial.status(NAME, SYM, candles=list(tv.CANDLES))
     journal = [j for j in state.read_journal() if j["event"] == "version_trial"]
     _no_sentence(res, st, out, after, journal, state.read_json(version_trial.FILE, {}))
-    assert res["trial"]["changes"] == ("a setting unset to 3; params.edge text changed; params.levels text changed; "
-                                       "params.mode text changed; and 1 more setting")
+    assert res["trial"]["changes"] == ("a setting text changed; a setting text changed; a setting text changed; "
+                                       "a setting text changed; and 1 more setting")
     cmd = out["lesson"]["command"]
     words = shlex.split(cmd)
     assert words[:3] == ["opentradingagents", "lessons", "--add"] and words[3] == out["lesson"]["text"]
