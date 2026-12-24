@@ -42,6 +42,14 @@ DEFAULT_CONFIG = {
         # could lose more than the room left before your floor or the exchange's. Stops fill
         # past their price in fast moves, so each counts this many percent worse. 0 = no allowance.
         "stop_overshoot_pct": 20.0,
+        # A switch-off rule for every live strategy that has none of its own: once its own
+        # closed live trades cross one of these, that strategy is switched to off (no new
+        # entries; what it holds is still managed and exited). No defaults: null = no rule.
+        # Set per strategy with `opentradingagents switch-off`. See dashboard/switchoff.py.
+        "switch_off_max_drawdown_usd": None,
+        "switch_off_max_losing_streak": None,
+        "switch_off_min_win_rate_pct": None,     # together with ...
+        "switch_off_min_win_rate_after": None,   # ... the number of trades to judge it from
         # Two OPTIONAL entry pauses, both off (null) until you switch them on. They refuse only
         # NEW entries; exits, stops, targets and anything already open are never touched. See
         # dashboard/pauses.py. Worked out from the trade journal each time, so they survive a restart.
@@ -148,18 +156,21 @@ DEFAULT_CONFIG = {
 #:               the dashboard, which asks for it when a connection is made.
 #:   "optional_cap" -- a cap that is off while null (``max_open_risk_usd``,
 #:               ``max_same_side_positions``, ``pause_after_stops``: fewer stops before the
-#:               pause switches more entries off). Null to a number switches the cap on, which
-#:               is stricter; a number to a smaller one is stricter. A number back to null, or
-#:               to a larger number, is a loosening.
+#:               pause switches more entries off; ``switch_off_max_drawdown_usd``,
+#:               ``switch_off_max_losing_streak``, ``switch_off_min_win_rate_after``: a smaller
+#:               number switches a strategy off sooner). Null to a number switches the cap on,
+#:               which is stricter; a number to a smaller one is stricter. A number back to null,
+#:               or to a larger number, is a loosening.
 #:   "higher" -- a safety allowance where a bigger number is stricter (``stop_overshoot_pct``:
 #:               every open stop counts this many percent worse in the room check;
 #:               ``pause_stops_window_hours`` and ``pause_stops_hours``: a longer window or
 #:               pause switches more entries off). Raising it is allowed; lowering it, or 0 to
 #:               switch the allowance off, is a loosening.
 #:   "optional_min" -- a minimum that is off while null (``pause_after_loss_candles``: more
-#:               candles paused after a loss switches more entries off). Null to a number, or a
-#:               number to a larger one, is stricter. A number back to null, or to a smaller
-#:               one, is a loosening.
+#:               candles paused after a loss switches more entries off;
+#:               ``switch_off_min_win_rate_pct``: a higher win rate to stay on switches a
+#:               strategy off sooner). Null to a number, or a number to a larger one, is
+#:               stricter. A number back to null, or to a smaller one, is a loosening.
 #:
 #: Fail closed: a limit with no entry here, or with a direction this code does not know, is
 #: refused by the CLI and has to be changed in the dashboard. Every new hard limit must
@@ -176,6 +187,10 @@ LIMIT_DIRECTION = {
     "max_open_risk_usd": "optional_cap",
     "max_same_side_positions": "optional_cap",
     "stop_overshoot_pct": "higher",
+    "switch_off_max_drawdown_usd": "optional_cap",
+    "switch_off_max_losing_streak": "optional_cap",
+    "switch_off_min_win_rate_pct": "optional_min",
+    "switch_off_min_win_rate_after": "optional_cap",
     "pause_after_stops": "optional_cap",
     "pause_stops_window_hours": "higher",
     "pause_stops_hours": "higher",
@@ -268,8 +283,10 @@ def limits_loosening_reason(proposed: Dict[str, Any], current: Dict[str, Any]) -
                 return (f"adding {', '.join(map(str, added))} to {key} loosens a limit; {dash}")
         elif direction == "optional_cap":
             if now is not None and not _is_number(now):
-                # The check refuses every entry while the stored value is not a number; any
-                # change from here could loosen that, so the user fixes it in the dashboard.
+                # A stored value that is not a number cannot be compared, so the CLI cannot
+                # tell a tighter value from a looser one. For an exposure cap the check also
+                # refuses every entry while it is so, and any change from here could loosen
+                # that. The user fixes it in the dashboard.
                 return f"{key} is set to {now!r}, which is not a number; {dash}"
             if new is None:
                 if now is not None:
@@ -724,8 +741,10 @@ AGENT_NAME_FILE = "agent"
 #: Labels an agent may never claim, because each already means something the display trusts:
 #: "dashboard" is a change the user made with their own hand, "cli" is an unmarked shell, and
 #: "unknown" is a missing source. Matched case-insensitively. A label is only a tag and grants
-#: no right, so letting one of these through would let a tag read as one of those.
-RESERVED_AGENT_NAMES = frozenset({"dashboard", "cli", "unknown"})
+#: no right, so letting one of these through would let a tag read as one of those. "rule" and
+#: "switch_off_rule" are this app acting on the user's own switch-off rule, and "dashboard" is
+#: also who may loosen such a rule, so this list is what keeps an agent from passing as the user.
+RESERVED_AGENT_NAMES = frozenset({"dashboard", "cli", "unknown", "rule", "switch_off_rule"})
 #: A short, plain label: a letter or digit first, then letters, digits, dash, dot, underscore,
 #: up to 32 characters. No spaces, no slashes, nothing that could read as a path or a key.
 _AGENT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")

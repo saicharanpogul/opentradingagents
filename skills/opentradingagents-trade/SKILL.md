@@ -32,6 +32,8 @@ account. Risk appetite belongs to the person, not to the tool or the strategy.
    at once (`max_same_side_positions`). Several altcoin longs move together and act like one
    big bet. Both are off until the user picks a number; propose one from the balance and the
    per-trade risk, never pick it silently.
+6. **A switch-off rule, if they want one** (optional). Ask whether this strategy should switch
+   itself off, and at what numbers: see "Switch-off rule" below. Never propose the numbers.
 
 Check `limits_are_default` in `$CLI trading`: while it is true nobody has ever chosen the
 hard limits, which ship at $100 a trade, $5,000 a position and $300 a day - sized for
@@ -189,6 +191,46 @@ Two things that are NOT a pause, and say so when a user reaches for them:
   where a quietly paused one says nothing.
 - **Stop all trading** (the kill switch) closes every position opentradingagents opened,
   at once. That is an emergency stop, not a pause.
+
+## Switch-off rule
+
+A rule the user decides **before** it is needed: once one live strategy's own closed trades
+cross it, that strategy is switched to **off** on that exchange (the pause above: no new
+entries; a position it holds is still managed and exited, its stop stays at the exchange).
+It never closes a position and never switches anything on. The user is notified like any
+other trade event, and the reason is in the journal.
+
+There are no default numbers. **Ask the user for each one and use only what they say.** Do
+not suggest values from the balance, the backtest or the strategy. Any of:
+
+| Key | Means |
+|---|---|
+| `max_drawdown_usd` | give back this many dollars from its best point |
+| `max_losing_streak` | this many losing trades in a row |
+| `min_win_rate_pct` + `min_win_rate_after` | win rate under this %, judged once it has this many trades (both needed) |
+
+```
+$CLI switch-off <strategy> --symbol BTCUSDT --set max_drawdown_usd=50 --set max_losing_streak=4
+$CLI switch-off <strategy> --symbol BTCUSDT --set min_win_rate_pct=35 --set min_win_rate_after=20
+$CLI switch-off <strategy> --symbol BTCUSDT --set max_losing_streak=3      # stricter: allowed
+$CLI switch-off                                                            # every rule and where it stands
+$CLI limits --set switch_off_max_losing_streak=4      # a default for every live strategy without its own; CLI can set or tighten it, not clear or loosen it
+$CLI promote <strategy> --symbol BTCUSDT --to live --venue <name> --switch-off max_losing_streak=4
+```
+
+Add `--connection <name>` when the strategy trades on more than one exchange. Only that
+strategy's own closed live trades on that exchange count, from the moment the rule is set.
+After it fires, it stays off until the user switches it back on in the dashboard; counting
+then starts again.
+
+The CLI can only set a rule or make the one in force stricter (a smaller drawdown, streak or
+trade count, a higher win rate). Removing a threshold, `--clear`, a looser number, an own rule
+that drops a threshold of the default it follows, switching back on (`promote` or `trade`)
+a strategy its rule switched off, going live with it on another connection while it is off,
+and deleting a live entry a rule covers (`trade --remove`, `discard`) are refused: they are
+the user's decision. A stricter change
+keeps the losses already counted; only a change the user makes starts the count again.
+`$CLI trading` and `$CLI deployments` show each rule, its count now, and why it fired.
 
 ## Turning trading on or off for a strategy
 

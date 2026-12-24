@@ -65,6 +65,27 @@ def _same(a: Dict, b: Dict) -> bool:
     return all(a.get(k) == b.get(k) for k in ("strategy", "symbol", "mode", "venue", "account"))
 
 
+def _by_user(tags: Optional[Dict]) -> bool:
+    """Whether the user acted, at the dashboard. An action nobody put a name to is never theirs."""
+    from . import switchoff
+    return (tags or {}).get("source") == switchoff.USER_SOURCE
+
+
+def _refuse_dropping_a_rule(rows: List[Dict], tags: Optional[Dict]) -> None:
+    """Only the user may delete a live row that a switch-off rule covers (its own, or the
+    config default it is counting against) or that its rule switched off: deleting it and
+    making it again would come back without the switch-off, without its own rule, and with
+    the count so far wiped. Raises for anyone else (the CLI)."""
+    if _by_user(tags):
+        return
+    for d in rows:
+        if d.get("mode") == "live" and (d.get("switched_off") or d.get("switch_off")
+                                        or d.get("switch_off_seen")):
+            what = "was switched off by its rule" if d.get("switched_off") else "has a switch-off rule"
+            raise ValueError(f"{d['strategy']} on {d['symbol']} on {d.get('venue')} {what}; removing "
+                             f"it is the user's decision, in the dashboard, not the CLI's")
+
+
 def for_strategy(strategy: str, symbol: Optional[str] = None) -> List[Dict]:
     return [d for d in load()
             if d["strategy"] == strategy and (symbol is None or d["symbol"] == symbol.upper())]
@@ -105,15 +126,25 @@ def send_to_paper(strategy: str, symbol: str, tags: Optional[Dict] = None) -> Di
 
 
 def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = None,
-            approval: str = "ask", tags: Optional[Dict] = None) -> Dict:
+            approval: str = "ask", switch_off: Optional[Dict] = None, tags: Optional[Dict] = None) -> Dict:
     """Trade this strategy with real money on one venue, leaving paper running underneath.
 
     Every gate here already guards the trading engine; they are repeated at this door so a
-    strategy cannot reach a venue through it that it could not reach through the engine."""
-    from . import trader
+    strategy cannot reach a venue through it that it could not reach through the engine.
+
+    ``switch_off`` is an optional rule the user decided in advance (see ``switchoff``),
+    stored on this deployment with its count starting now. Switching back on a deployment
+    that its rule turned off starts that count again from now.
+
+    Only the user, at the dashboard (``tags`` with source "dashboard"), may switch back on a deployment
+    its rule turned off, or replace a rule in force with a looser one. From anywhere else (the
+    CLI) a rule here may only be set where there was none or make the one in force stricter,
+    and a stricter one keeps the count so far (``switchoff.set_rule`` holds the same line)."""
+    from . import switchoff, trader
     symbol = symbol.upper()
     if approval not in ("ask", "auto"):
         raise ValueError("approval must be one of: ask, auto")
+    rule = switchoff.validate(switch_off) if switch_off else {}
     if not for_strategy(strategy, symbol):
         raise ValueError(f"{strategy} has not been forward-tested on {symbol} yet. Send it to paper "
                          f"first and let it run; real money is not the place to find out.")
@@ -130,21 +161,52 @@ def go_live(strategy: str, symbol: str, venue: str, account: Optional[str] = Non
         raise ValueError(refused)
     want = {"strategy": strategy, "symbol": symbol, "mode": "live", "venue": venue,
             "account": account}
-    items = load()
-    found = next((d for d in items if _same(d, want)), None)
-    if not found or found.get("approval") == "off":
-        # Only when it starts trading. One already trading is not stopped by old news, and
-        # switching it between ask and auto is not a new step.
-        newsgate.hold(_news_check(strategy), strategy, symbol, "live")
-    if found:
-        found["approval"] = approval
-    else:
-        found = {**want, "approval": approval, "since": int(time.time())}
-        items.append(found)
-    _save(items)
+    now = int(time.time())
+    with _edit_lock:
+        items = load()
+        found = next((d for d in items if _same(d, want)), None)
+        user = _by_user(tags)
+        old: Dict = {}
+        # Any live row of this strategy and market its rule switched off (this one, or one on
+        # another connection or account) keeps the CLI from trading it anywhere.
+        off = next((d for d in items if d["strategy"] == strategy and d["symbol"] == symbol
+                    and d.get("mode") == "live" and d.get("switched_off")), None)
+        if off and not user:
+            raise ValueError(f"{strategy} on {symbol} was switched off by its rule on {off.get('venue')} "
+                             f"({off['switched_off'].get('reason') or 'its switch-off rule fired'}). "
+                             f"Switching it back on is the user's decision, in the dashboard, "
+                             f"not the CLI's")
+        if found:
+            old, _, old_problems = switchoff.effective(found, state.load_config()["limits"])
+            if rule and not user:
+                if old_problems:
+                    raise ValueError(f"the switch-off rule in force has a problem "
+                                     f"({'; '.join(old_problems)}); {switchoff.USER_ONLY}")
+                why = switchoff.loosening_reason(old, rule)
+                if why:
+                    raise ValueError(f"{why}; {switchoff.USER_ONLY}")
+        if not found or found.get("approval") == "off":
+            # Only when it starts trading. One already trading is not stopped by old news, and
+            # switching it between ask and auto is not a new step.
+            newsgate.hold(_news_check(strategy), strategy, symbol, "live")
+        if found:
+            found["approval"] = approval
+            rearmed = switchoff.rearm(found, now)
+        else:
+            found = {**want, "approval": approval, "since": now}
+            items.append(found)
+            rearmed = False
+        if rule:
+            found["switch_off"] = rule
+            found["switch_off_seen"] = {"source": "deployment", **rule}
+            if user or rearmed or not switchoff.keeps_window(old, rule):
+                found["switch_off_from"] = now
+        _save(items)
     state.journal("deployment", event_kind="live", strategy=strategy, symbol=symbol,
                   venue=venue, account=account, approval=approval,
-                  testnet=conns[venue].get("testnet"), **(tags or {}))
+                  testnet=conns[venue].get("testnet"),
+                  **({"switch_off": rule} if rule else {}),
+                  **({"switch_off_rearmed": True} if rearmed else {}), **(tags or {}))
     return found
 
 
@@ -204,12 +266,15 @@ def stop_live(strategy: str, symbol: str, venue: Optional[str] = None,
 
 def discard(strategy: str, symbol: Optional[str] = None, tags: Optional[Dict] = None) -> List[Dict]:
     """The only way out. Paper has no stop of its own -- an idea that is not worth running is
-    discarded, which says something, where a quietly paused one says nothing."""
+    discarded, which says something, where a quietly paused one says nothing. A live row with
+    a switch-off rule, or switched off by one, is only discarded by the user (``tags``
+    with source "dashboard")."""
     items = load()
     gone = for_strategy(strategy, symbol)
     if not gone:
         raise ValueError(f"{strategy} is not running"
                          + (f" on {symbol.upper()}" if symbol else ""))
+    _refuse_dropping_a_rule(gone, tags)
     _save([d for d in items if d not in gone])
     state.journal("deployment", event_kind="discarded", strategy=strategy,
                   symbol=symbol.upper() if symbol else None, count=len(gone), **(tags or {}))
@@ -337,6 +402,7 @@ def remove_from_entry(strategy: str, symbol: str, venue: str,
                 and d["mode"] == "live" and d["venue"] == venue]
         if not gone:
             raise ValueError(f"{strategy} on {symbol} is not set up to trade on {venue}")
+        _refuse_dropping_a_rule(gone, tags)
         # A request still waiting on this exact connection is cancelled as the connection goes,
         # so approving it afterwards can never open an orphan position.
         cancelled = trader.expire_pending_for(strategy, symbol, venue,

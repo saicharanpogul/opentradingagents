@@ -199,7 +199,9 @@ export function deskErrorHTML(){
 const LIMIT_WORDS = {max_total_loss_usd: "loss floor", max_position_usd: "position cap",
                      max_leverage: "max leverage", max_open_positions: "open-position cap",
                      max_daily_loss_usd: "daily loss floor", max_open_risk_usd: "open risk cap",
-                     max_same_side_positions: "one-side position cap"};
+                     max_same_side_positions: "one-side position cap",
+                     switch_off_max_drawdown_usd: "switch-off drawdown", switch_off_max_losing_streak: "switch-off losing streak",
+                     switch_off_min_win_rate_pct: "switch-off minimum win rate", switch_off_min_win_rate_after: "switch-off win-rate trades"};
 function limitPhrase(k, v){
   const w = LIMIT_WORDS[k] || String(k).replace(/_usd$/, "").replace(/_/g, " ");
   if (v === null) return `Switched off the ${w}`;
@@ -214,7 +216,9 @@ function limitPhrase(k, v){
     here (the page says so). A legacy deployment entry with no source at all is kept visible, but
     is credited to no one. Strategy builds and backtests are not journaled at all (they go to
     runs.jsonl / stages with no wall-clock time), so they cannot appear here. */
-export const isClaudeAction = e => !!e && e.source !== "dashboard" && (!!e.source || e.event === "deployment");
+// the user's own switch-off rule acting ("rule", and the deployment it stops) is not an agent's action
+const RULE_SOURCES = new Set(["rule", "switch_off_rule"]);
+export const isClaudeAction = e => !!e && !RULE_SOURCES.has(e.source) && e.source !== "dashboard" && (!!e.source || e.event === "deployment");
 /* The repo is generic: any agent can drive the CLI, and the journal's "source" says which. Map it to a
    name, a tone and a short mark. We use lettermarks (C / O / X / A), not sourced brand logos, since we
    cannot ship those cleanly. A missing source is never credited to an agent: it reads "Not recorded",
@@ -255,6 +259,8 @@ export function claudeLine(e){
     const parts = Object.entries(e.changed || {}).map(([k, v]) => limitPhrase(k, v));
     return caIcon("accent") + (parts.length ? `${caKw("Limits", "accent")}: ` + parts.join("; ") : `Set the ${caKw("hard limits", "accent")}`);
   }
+  if (e.event === "switch_off_rule")
+    return caIcon("accent") + (e.cleared ? `${caKw("Cleared", "mut")} the switch-off rule for${sym}` : `Set a ${caKw("switch-off rule", "accent")} for${sym}`) + strat;
   if (e.event === "deployment"){
     const k = e.event_kind || e.kind;
     if (k === "paper") return caIcon("accent") + `Put${sym} ${caKw("on paper", "accent")}` + strat;

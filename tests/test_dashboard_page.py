@@ -1059,3 +1059,26 @@ def test_agent_of_maps_sources(tmp_path):
     assert out[6]["name"] == "Not recorded"                    # missing source: credited to no one, never Claude
     # the CLI writes "claude-code", not "claude": it must still read as Claude Code, never a raw name
     assert out[7]["mark"] == "C" and out[7]["name"] == "Claude Code"
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node runs the mapping")
+def test_a_switch_off_rule_firing_is_not_an_agent_action(tmp_path):
+    """The Agents feed lists what an agent did. The user's own switch-off rule firing (journalled
+    with source "rule", and the deployment it stops with "switch_off_rule") is not an agent's
+    action; an agent setting a rule is, and it counts as a limit change."""
+    desk = (STATIC / "desk.js").read_text()
+    m = re.search(r"const RULE_SOURCES = [^\n]*\nexport const isClaudeAction = [^\n]*", desk)
+    assert m, "isClaudeAction and RULE_SOURCES moved"
+    dv = (STATIC / "desk-v3.js").read_text()
+    fn = re.search(r"function claudeType\(e\)\{.*?\n\}", dv, re.S).group(0)
+    cases = [{"event": "switched_off", "source": "rule"},
+             {"event": "deployment", "event_kind": "stopped", "source": "switch_off_rule"},
+             {"event": "switch_off_rule", "source": "codex"},
+             {"event": "deployment", "event_kind": "live"},
+             {"event": "trade_settings", "source": "dashboard"}]
+    harness = (m.group(0).replace("export ", "") + "\n" + fn
+               + "\nconst c = %s;\nconsole.log(JSON.stringify([c.map(isClaudeAction), claudeType(c[2])]));" % json.dumps(cases))
+    f = tmp_path / "rule.js"; f.write_text(harness)
+    r = subprocess.run(["node", str(f)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == [[False, False, True, True, False], "limits"]

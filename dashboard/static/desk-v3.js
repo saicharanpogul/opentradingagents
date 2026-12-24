@@ -918,6 +918,7 @@ function pipeline(pos){
   // "check" / "empty"). Describe shows no word when every idea has code (a neutral ring); otherwise
   // "needs code". The tile's number is still exactly the sum of its hover rows.
   const nLive = liveStrats.length, nNoCode = nDesc - nDescCode;
+  const nRuleOff = firedStrategies().filter(x => !liveStrats.includes(x)).length;
   const tiles = [
     {k: "idea", lab: "Describe", c: nDesc, sub: nDesc ? `${nDescCode} with code` : "tell your agent",
      status: nDesc === 0 ? "grey" : nNoCode ? "amber" : "neutral", word: nNoCode ? "needs code" : "",
@@ -928,7 +929,8 @@ function pipeline(pos){
     {k: "paper", lab: "Paper", c: paperReady() ? nPaper : "–", sub: !paperReady() ? "loading…" : nPaper ? `${pReady} ready` : "none on paper",
      status: !paperReady() || nPaper === 0 ? "grey" : pDrift ? "amber" : "green", word: !paperReady() || nPaper === 0 ? "" : pDrift ? "needs a look" : "ready",
      kv: paperReady() ? [["Ready", pReady], ["Needs a look", pDrift], ["Proving", pProv]] : [["Status", "still loading"]]},
-    {k: "live", lab: "Live", c: nLive, sub: `${inTrade} position${inTrade === 1 ? "" : "s"} open`,
+    // the count stays what is switched on; a strategy its own rule switched off is named in the small line
+    {k: "live", lab: "Live", c: nLive, sub: `${inTrade} position${inTrade === 1 ? "" : "s"} open${nRuleOff ? ` · ${nRuleOff} switched off by your rule` : ""}`,
      status: nLive === 0 ? "grey" : lAttn ? "red" : lSkip ? "amber" : "green", word: nLive === 0 ? "" : lAttn ? "needs attention" : lSkip ? "skipped" : "running",
      kv: [["Healthy", lHealthy], ["Needs attention", lAttn], ["Skipped", lSkip]]},
   ];
@@ -1209,20 +1211,22 @@ function describeStage(){
   </div>`;
 }
 function liveCards(pos){
-  const strats = liveStrategies();
+  const on = liveStrategies();
+  const strats = on.concat(firedStrategies().filter(x => !on.includes(x)));   // switched off by its own rule: still shown, with why
   if (!strats.length) return stageEmpty("No live strategies", "Take a strategy live from its paper track once it has proved itself.");
   const byStrat = {}; (D.stages || []).forEach(s => { byStrat[s.strategy] = s; });
   const sums = strats.map(strat => {
     const s = byStrat[strat] || {strategy: strat};
-    const syms = [...new Set((D.deps || []).filter(d => d.strategy === strat && (d.trading_on || []).length).map(d => d.symbol))];
+    const syms = [...new Set((D.deps || []).filter(d => d.strategy === strat && shownLive(d).length).map(d => d.symbol))];
     const mine = pos.filter(p => p.strategy === strat);
+    const offBy = !on.includes(strat);   // every venue it traded on, its own rule switched off
     const openPnl = mine.length ? mine.reduce((a, p) => a + (p.openPnl || 0), 0) : null;
     const atRisk = mine.reduce((a, p) => a + (p.riskUsd || 0), 0);
     const nearest = mine.reduce((m, p) => (isNum(p.distPct) && (m == null || p.distPct < m) ? p.distPct : m), null);
     const refusal = recentRefusal(strat);
     const skip = refusal ? calmSkip(refusal) : null;    // a full book or a held market is a calm skip, not a fault
     const attn = (isNum(nearest) && nearest <= 1.5) || (!!refusal && !skip) || (isNum(openPnl) && openPnl < 0 && isNum(nearest) && nearest <= 7);
-    return {s, strat, syms, mine, openPnl, atRisk, nearest, refusal, skip, attn, st: stageState(s, pos)};
+    return {s, strat, syms, mine, openPnl, atRisk, nearest, refusal, skip, attn, offBy, st: stageState(s, pos)};
   });
   const liveSort = {stop: (a, b) => (a.nearest ?? 1e9) - (b.nearest ?? 1e9), pnl: (a, b) => (b.openPnl || 0) - (a.openPnl || 0),
     risk: (a, b) => (b.atRisk || 0) - (a.atRisk || 0), name: (a, b) => a.strat.localeCompare(b.strat)};
@@ -1254,6 +1258,48 @@ function liveConnLine(strat, mine){
    identical: Auto still asks for its explicit confirmation, Off is always allowed, and "Trade it on
    another exchange" adds the connection in Ask. No new defaults are introduced here. ── */
 function floorIsSet(){ const l = tr().limits || {}; return l.max_total_loss_usd != null; }
+/* ── the switch-off rule the user decided in advance, per live venue (switch_off_status on each live
+   row of /api/deployments). Shown, never set here: your agent sets it when the user asks, and only
+   the user loosens it. A venue its rule switched off stays in view with the reason, so the user can
+   decide to switch it back on. ── */
+const firedOf = l => (l && l.approval === "off" && l.switch_off_status && l.switch_off_status.switched_off) || null;
+const usd2 = v => `$${Number(v).toFixed(2)}`;
+function ruleWords(R){
+  return [isNum(R.max_drawdown_usd) && `drawdown ${usd2(R.max_drawdown_usd)}`,
+    isNum(R.max_losing_streak) && `${R.max_losing_streak} losses in a row`,
+    isNum(R.min_win_rate_pct) && `win rate under ${R.min_win_rate_pct}% after ${R.min_win_rate_after}`].filter(Boolean).join(" · ");
+}
+function ruleNow(n){
+  return [`${n.trades || 0} trade${n.trades === 1 ? "" : "s"}`, isNum(n.drawdown_usd) && `drawdown ${usd2(n.drawdown_usd)}`,
+    isNum(n.losing_streak) && `streak ${n.losing_streak}`, isNum(n.win_rate_pct) && `win ${n.win_rate_pct}%`].filter(Boolean).join(" · ");
+}
+// one venue's rule under its mode switch: the thresholds, then where the count stands or why it fired
+function ruleLine2(l){
+  const st = l && l.switch_off_status; if (!st) return "";
+  const off = firedOf(l);
+  const tip = `If crossed: Off here, no new entries. Held positions keep their stop. Set for ${st.source === "config" ? "every live strategy" : "this strategy"}.`;
+  return `<div class="mxrule2${off ? " fired" : ""}"><span class="k">Switch-off rule${itip(tip)}</span><span class="v">${esc(ruleWords(st.rule || {}) || "none")}</span>`
+    + (off ? `<span class="why">Switched off ${esc(fmtDT((off.at || 0) * 1000))}: ${esc(off.reason || "")}</span>`
+      : `<span class="now">now ${esc(ruleNow(st.now || {}))}</span>`) + `</div>`;
+}
+// the live rows the Live stage shows: every venue switched on, and every one its own rule switched off
+const shownLive = d => (d.live || []).filter(l => (d.trading_on || []).includes(l.venue) || firedOf(l));
+function firedStrategies(){ return [...new Set((D.deps || []).filter(d => (d.live || []).some(firedOf)).map(d => d.strategy))]; }
+/* The rule's state on a live card, in numbers: how far each armed rule is from firing, and which
+   venue it switched off and why. Empty when no rule covers the strategy. */
+function ruleCardLine(strat){
+  const rows = (D.deps || []).filter(d => d.strategy === strat).flatMap(d => (d.live || []).map(l => ({d, l})));
+  const fired = rows.filter(x => firedOf(x.l));
+  const armed = rows.filter(x => !firedOf(x.l) && (x.d.trading_on || []).includes(x.l.venue) && x.l.switch_off_status && x.l.switch_off_status.rule && Object.keys(x.l.switch_off_status.rule).length);
+  const nm = x => { const c = conns().find(y => y.name === x.l.venue); return c ? accountLabel(c) : x.l.venue; };
+  const prog = x => { const R = x.l.switch_off_status.rule, n = x.l.switch_off_status.now || {};
+    return [isNum(R.max_losing_streak) && `streak ${n.losing_streak || 0} of ${R.max_losing_streak}`,
+      isNum(R.max_drawdown_usd) && `drawdown ${usd2(n.drawdown_usd || 0)} of ${usd2(R.max_drawdown_usd)}`,
+      isNum(R.min_win_rate_pct) && `win ${isNum(n.win_rate_pct) ? n.win_rate_pct + "%" : "n/a"}, min ${R.min_win_rate_pct}% after ${R.min_win_rate_after}`].filter(Boolean).join(" · "); };
+  const many = armed.length + fired.length > 1;
+  return fired.map(x => `<div class="grule fired">Switched off on ${esc(nm(x))}: ${esc(firedOf(x.l).reason || "its rule fired")}</div>`).join("")
+    + armed.map(x => `<div class="grule">Switch-off rule${many ? ` on ${esc(nm(x))}` : ""}: ${esc(prog(x))}</div>`).join("");
+}
 function modeSeg(strat, symbol, venue, mode, floorSet){
   return `<span class="mxseg2" role="radiogroup" aria-label="Trading mode for ${esc(strat)} on ${esc(venue)}">${
     ["off", "ask", "auto"].map(m => {
@@ -1274,13 +1320,13 @@ function modeRow2(strat, symbol, venue, approval, floorSet){
 // detail page. Pass a falsy symbol for every deployment of the strategy.
 function modeControlsFor(strat, symbol){
   const floorSet = floorIsSet();
-  const deps = (D.deps || []).filter(d => d.strategy === strat && (d.trading_on || []).length && (!symbol || d.symbol === symbol));
+  const deps = (D.deps || []).filter(d => d.strategy === strat && shownLive(d).length && (!symbol || d.symbol === symbol));
   if (!deps.length) return "";
   const body = deps.map(d => {
-    const live = (d.live || []).filter(l => (d.trading_on || []).includes(l.venue));
+    const live = shownLive(d);
     const onV = new Set(live.map(l => l.venue));
     const avail = conns().filter(c => !onV.has(c.name));
-    const rows = live.map(l => modeRow2(d.strategy, d.symbol, l.venue, l.approval, floorSet)).join("");
+    const rows = live.map(l => modeRow2(d.strategy, d.symbol, l.venue, l.approval, floorSet) + ruleLine2(l)).join("");
     const add = avail.length ? `<div class="mxadd2">${avail.map(c => `<button class="mxadd2b" type="button" data-mxadd="${esc(d.strategy)}|${esc(d.symbol)}|${esc(c.name)}" ${floorSet ? "" : "disabled"} title="${floorSet ? "Trade it on this exchange too (adds in Ask)" : "Set a loss floor first"}">+ ${esc(accountLabel(c))}</button>`).join("")}</div>` : "";
     return `<div class="mxgrp">${deps.length > 1 ? `<div class="mxgrp-h">${esc(shortSym(d.symbol))}</div>` : ""}${rows}${add}</div>`;
   }).join("");
@@ -1288,10 +1334,11 @@ function modeControlsFor(strat, symbol){
   return `<div class="mxctl">${guard}${body}</div>`;
 }
 function liveCard(x){
-  const {s, strat, syms, mine, openPnl, atRisk, nearest, refusal, skip, attn, st} = x;
+  const {s, strat, syms, mine, openPnl, atRisk, nearest, refusal, skip, attn, offBy, st} = x;
   const inTrade = mine.length > 0;
   let big, bigTone, sub;
-  if (attn && refusal){ big = "needs attention"; bigTone = "down"; sub = `refused ${ago((refusal.at || 0) * 1000)}: ${friendlyError(refusal)}`; }
+  if (offBy && !inTrade){ big = "switched off"; bigTone = "down"; sub = "by your rule · no new entries"; }
+  else if (attn && refusal){ big = "needs attention"; bigTone = "down"; sub = `refused ${ago((refusal.at || 0) * 1000)}: ${friendlyError(refusal)}`; }
   else if (inTrade && isNum(openPnl)){
     big = Math.abs(openPnl) < 0.005 ? "$0.00" : fmtUsdS(openPnl); bigTone = Math.abs(openPnl) < 0.005 ? "flat" : toneOf(openPnl);
     sub = `${fmtUsd(atRisk)} at risk${isNum(nearest) ? ` · ${nearest.toFixed(1)}% to nearest stop` : ""}`;
@@ -1308,8 +1355,8 @@ function liveCard(x){
     <div class="gh"><a class="snm" href="${stratHref(strat)}" title="Open the ${esc(strat)} strategy page">${esc(strat)}</a>${syms.length ? `<span class="sy">${esc(symLabel)}</span>` : ""}</div>
     <div class="gp ${bigTone}"${pnlBreak ? ` title="${esc(pnlBreak)}"` : ""}>${big}</div>
     <div class="gsub" title="${esc(sub)}">${esc(sub)}</div>
-    ${liveConnLine(strat, mine)}${nextCheckLine(strat, syms)}${newsCardLine(s)}
-    ${oooNote(st)}${cardSpark(cardSeries("live", strat, mine), inTrade ? (toneOf(openPnl) === "down" ? "down" : "up") : undefined)}${gnext(st.next)}</div>`;
+    ${liveConnLine(strat, mine)}${ruleCardLine(strat)}${nextCheckLine(strat, syms)}${newsCardLine(s)}
+    ${oooNote(st)}${cardSpark(cardSeries("live", strat, mine), inTrade ? (toneOf(openPnl) === "down" ? "down" : "up") : undefined)}${gnext(offBy ? "next: you decide if it goes back on" : st.next)}</div>`;
 }
 function backtestCards(pos){
   // a strategy shows here when it has a saved run, or (UI-ready) when a backtest is running now
@@ -1685,6 +1732,8 @@ function activityItems(pos, withClaude){
     }
     else if (e.event === "close_failed") out.push({...base, type: "risk", title: "close failed", sub: friendlyError(e), raw: reasonsOf(e)[0] || ""});
     else if (withClaude && (e.event === "news_check" || e.event === "news_answer")) out.push({...base, type: "news", title: "", sub: "", ev: e});
+    // the user's own switch-off rule fired: no new entries there, what it holds still exits
+    else if (e.event === "switched_off") out.push({...base, type: "risk", word: "switched off by your rule", sub: e.reason || ""});
     // an entry whose fill is unknown: tracked as open and never sent again, then confirmed or dropped.
     // Its entry is only the price it was sized at until the venue shows it, so it is not called Entry.
     else if (e.event === "open_unknown") out.push({...base, type: "risk", title: e.side || "", word: "fill unknown", sub: "tracked as open, not sent again",
@@ -2040,7 +2089,7 @@ export function claudeType(e){
   if (e.event === "backtest") return "backtest";
   if (e.event === "deployment"){ const k = e.event_kind || e.kind; return (k === "live" || k === "stopped") ? "live" : "paper"; }
   if (e.event === "trade_settings") return "trade settings";
-  if (e.event === "limits_set") return "limits";
+  if (e.event === "limits_set" || e.event === "switch_off_rule") return "limits";   // a switch-off rule is a limit the user chose
   if (e.event === "kill_switch") return "kill";
   if (e.event === "news_check") return "news";
   return "other";
@@ -2436,6 +2485,7 @@ export function liveDetail(strategy){
   const mine = pos.filter(p => p.strategy === strategy).slice().sort((a, b) => (a.distPct ?? 1e9) - (b.distPct ?? 1e9));
   const s = (D.stages || []).find(x => x.strategy === strategy) || {strategy};
   const st = stageState(s, pos), h = accountHealth(pos), room = h.roomToFloor;
+  const offRule = !liveStrategies().includes(strategy) && firedStrategies().includes(strategy);   // its own rule switched it off
   const atRisk = mine.reduce((a, p) => a + (p.riskUsd || 0), 0);
   const openPnl = mine.length ? mine.reduce((a, p) => a + (p.openPnl || 0), 0) : null;
   const items = activityItems(pos, true).filter(x => x.strategy === strategy && isNum(x.ts)).sort((a, b) => b.ts - a.ts);
@@ -2451,12 +2501,12 @@ export function liveDetail(strategy){
         <td class="pm-stopc" data-label="To stop"><div class="pp-bar ${near ? "down" : mid ? "warn" : "ok"}"><i style="width:${prox.toFixed(0)}%"></i></div><span class="pm-dist">${isNum(p.distPct) ? p.distPct.toFixed(1) + "%" : "n/a"}</span></td>
         <td class="num" data-label="Risk">${isNum(p.riskUsd) ? fmtUsd(p.riskUsd) : "n/a"}</td><td class="num ${toneOf(p.openPnl)}" data-label="P&L">${isNum(p.openPnl) ? fmtUsdS(p.openPnl) : "n/a"}</td><td class="num mut" data-label="Age">${p.openedAt ? ago(p.openedAt) : "n/a"}</td></tr>`;
     }).join("")}</tbody></table></div>`
-    : `<div class="ld-empty">No open position right now. Watching for a signal.</div>`;
+    : `<div class="ld-empty">${offRule ? "No open position. Switched off, so no new entries." : "No open position right now. Watching for a signal."}</div>`;
   const evItem = x => `<div class="ld-ev"><span class="ap-ic ${x.type}" title="${esc(EV_WORD[x.type] || x.type)}">${EV_GLYPH[x.type] || ""}</span>
     <div class="ld-evtx"><div class="ld-evl">${evLine(x)}</div><div class="ld-evm">${esc(shortSym(x.symbol || ""))}${x.venue ? " · " + esc(venueTabName(x.venue)) : ""}</div></div><div class="ap-right">${evPnl(x)}<span class="ld-evtm">${esc(ago(x.ts))}</span></div></div>`;
   return `<div class="det ld">
     <button class="crumb" data-detback="0">‹ Desk</button>
-    <div class="ld-head"><h1><a class="stratlink" href="${stratHref(strategy)}" title="Open the ${esc(strategy)} strategy page">${esc(strategy)}<span class="mxgo" aria-hidden="true">→</span></a></h1><span class="dtag good">Live</span></div>
+    <div class="ld-head"><h1><a class="stratlink" href="${stratHref(strategy)}" title="Open the ${esc(strategy)} strategy page">${esc(strategy)}<span class="mxgo" aria-hidden="true">→</span></a></h1>${offRule ? '<span class="dtag bad">Switched off by your rule</span>' : '<span class="dtag good">Live</span>'}</div>
     <div class="ld-conn">${liveConnLine(strategy, mine) || '<span class="mut">No connection switched on.</span>'}</div>
     <div class="ld-grid">
       <div class="ld-card"><div class="ld-ct">Open positions<span class="pp-ct">${mine.length}</span></div>${posTable}</div>
@@ -2466,7 +2516,7 @@ export function liveDetail(strategy){
           <div class="ld-stat"><span>Open P&amp;L</span><b class="${toneOf(openPnl)}">${isNum(openPnl) ? fmtUsdS(openPnl) : "n/a"}</b></div>
           ${room != null ? `<div class="ld-stat"><span>Account room</span><b class="${room <= 0 ? "down" : ""}">${fmtUsd(room)}</b></div>` : ""}</div>
         <div class="ld-card"><div class="ld-ct">Trading mode</div><div class="ld-hint">Set how this strategy places orders on each venue here: Off, Ask or Auto. Auto asks you to confirm.</div>${modeControlsFor(strategy, "") || '<div class="ld-empty">Not switched on anywhere.</div>'}</div>
-        <div class="ld-card"><div class="ld-ct">Journey</div><div class="ld-journey">${journeyTrack(st.steps, st.next)}${gnext(st.next)}</div></div>
+        <div class="ld-card"><div class="ld-ct">Journey</div><div class="ld-journey">${journeyTrack(st.steps, st.next)}${gnext(offRule ? "next: you decide if it goes back on" : st.next)}</div></div>
       </div>
     </div>
     <div class="ld-grid two">

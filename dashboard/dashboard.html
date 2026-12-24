@@ -1083,6 +1083,14 @@ body.cx-open{overflow:hidden}
 .mxrow2{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .mxrow2-id{display:flex;align-items:center;gap:7px;min-width:0;flex:1;font-size:12px}
 .mxrow2-nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+/* the switch-off rule the user decided in advance: a quiet line under a venue's mode switch and on the
+   live card, in the down tone once it has switched the strategy off there */
+.mxrule2{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;margin-top:-3px;font-size:11px;color:var(--text-3);line-height:1.45}
+.mxrule2 .k{display:inline-flex;align-items:center;gap:4px;color:var(--text-2);font-weight:600}
+.mxrule2 .now,.mxrule2 .why{flex-basis:100%}
+.mxrule2.fired .why{color:var(--down)}
+.d3-gcard .grule{font-size:11px;color:var(--text-3);margin-top:7px;line-height:1.4}
+.d3-gcard .grule.fired{color:var(--down)}
 .mxseg2{display:inline-flex;flex:none;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--surface-2)}
 .mxseg2b{font-size:11px;font-weight:600;color:var(--text-3);padding:4px 11px;cursor:pointer;background:none;border:0;border-left:1px solid var(--line)}
 .mxseg2b:first-child{border-left:0}

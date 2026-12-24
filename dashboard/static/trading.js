@@ -255,6 +255,8 @@ export function journalHTML(e, timeOnly){
     case "approval_requested": t = `Asked for your approval: ${side}${sym}${on}`; break;
     case "kill_switch": t = e.on === false ? "Kill switch turned off. Trading resumed." : "Kill switch turned on. All trading stopped."; break;
     case "foreign_positions": t = `<span class="down">Positions opened elsewhere</span> on ${esc(e.connection || "")}: ${(Array.isArray(e.positions) ? e.positions : []).map(f => `${esc(f.symbol || "")} ${esc(f.side || "")}`).join(", ")}`; break;
+    case "switched_off": t = `<span class="down">Switched off by your rule</span>: ${esc(e.strategy || "")} on ${sym}${on}`; break;
+    case "switch_off_rule": t = `Switch-off rule ${e.cleared ? "cleared" : "set"} for ${esc(e.strategy || "")} on ${sym}${on}`; break;
     case "connection_added": t = `Connection ${esc(e.connection || e.name || "")} added`; break;
     case "connection_removed": t = `Connection ${esc(e.connection || e.name || "")} removed`; break;
     case "trade_settings": t = `${esc(e.strategy || "")} on ${sym} set to ${e.mode === "auto" ? "Auto" : e.mode === "ask" ? "Ask me" : "Off"}${e.connection && e.mode !== "off" ? on : ""}`; break;
@@ -262,7 +264,7 @@ export function journalHTML(e, timeOnly){
     case "news_answer": t = `You answered the news check${sym ? ` for ${sym}` : ""} · ${esc(e.decision || "")}`; break;
     default: t = esc(human(e.event || "event")) + (sym ? ` · ${sym}` : "");
   }
-  const sub = [e.strategy && !["trade_settings", "news_check", "news_answer"].includes(e.event) ? esc(e.strategy) : "", why].filter(Boolean).join(" · ");
+  const sub = [e.strategy && !["trade_settings", "news_check", "news_answer", "switched_off", "switch_off_rule"].includes(e.event) ? esc(e.strategy) : "", why].filter(Boolean).join(" · ");
   return `<div class="jrow"><span class="t">${isNum(e.at) ? (timeOnly ? fmtClock(tsMs(e.at)) : fmtDT(tsMs(e.at))) : ""}</span><span>${t}</span>${sub ? `<span class="x">${sub}</span>` : ""}</div>`;
 }
 /* The picker used to be a search over 57 exchanges, which asked the user to have an opinion
@@ -494,7 +496,7 @@ export const TSUBS = [["overview", "Overview"], ["activity", "Activity"], ["limi
 export const JCAT = {opened: "trades", closed: "trades", approval_requested: "trades", rejected: "problems", failed: "problems", close_failed: "problems", open_unprotected: "problems", skipped: "problems", nofill: "problems", exit_caught_up: "trades",
   missing_but_protected: "problems", closed_after_missing: "problems",
   open_unknown: "problems", open_confirmed: "trades", open_not_filled: "trades",
-  trade_settings: "settings", kill_switch: "settings", connection_added: "settings", connection_removed: "settings",
+  trade_settings: "settings", kill_switch: "settings", switched_off: "settings", switch_off_rule: "settings", connection_added: "settings", connection_removed: "settings",
   news_check: "settings", news_answer: "settings"};
 export const jIn = (e, f) => f === "all" || JCAT[e.event] === f;
 export function dayLabel(ms){
@@ -1486,6 +1488,7 @@ export function onTrade(ev){
   else if (ev.event === "open_unknown") notice(`<b>Fill unknown</b> for ${side}${sym}. ${esc(ev.message || "")}`, "bad");
   else if (ev.event === "rejected") notice(`<b>Order rejected</b> for ${side}${sym}. ${why}`, "bad");
   else if (ev.event === "stop_moved") notice(`<b>Stop moved.</b> ${side}${sym}${isNum(ev.stop_to) ? ` to ${fmtP(ev.stop_to)}` : ""} (trailing stop).`);
+  else if (ev.event === "switched_off") notice(`<b>Switched off by your rule.</b> ${esc(ev.strategy || "")} on ${sym}${ev.connection ? ` (${esc(ev.connection)})` : ""} opens no new trades. ${why}`, "bad");
   S.lastMsg = Date.now(); render(); loadState();
 }
 export function onPositions(m){

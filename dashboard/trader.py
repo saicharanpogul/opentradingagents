@@ -17,7 +17,7 @@ import threading
 import time
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import adapters, exits, markets, pauses, risk, secrets, signals, state
+from . import adapters, exits, markets, pauses, risk, secrets, signals, state, switchoff
 
 CONNECTIONS, POSITIONS, APPROVALS, JOURNAL = "connections.json", "positions.json", "approvals.json", "trades.jsonl"
 CHECKS = "checks.json"   # per connection: when its positions were last read at the venue, and how it went
@@ -613,6 +613,19 @@ class Trader:
                           reason="the signal expired before it could be placed")
             self.publish("trade", ev)
             return ev
+        # The user's switch-off rule is checked at the door of every entry, so a rule crossed
+        # while the engine was down (or by a close a moment ago) stops this entry too. A rule
+        # that cannot be read refuses the entry: it never lets one through.
+        try:
+            self.check_switch_off(sig["strategy"], sig["symbol"], settings["connection"], raise_errors=True)
+            off = switchoff.switched_off_by_rule(sig["strategy"], sig["symbol"], settings["connection"])
+        except Exception as e:  # noqa: BLE001
+            return self._reject(sig, settings, [f"the switch-off rule could not be checked: {e}"])
+        if off:
+            ev = _journal("skipped", signal=sig["id"], connection=settings["connection"], strategy=sig["strategy"],
+                          symbol=sig["symbol"], reason=f"switched off by your rule: {off}")
+            self.publish("trade", ev)
+            return ev
         if signals.side(sig) == "short" and not strategy_risk.get("allow_short", True):
             return self._no_short(sig, settings)   # e.g. an approval asked before this was enforced
         order = self._size(sig, settings, strategy_risk)
@@ -1164,7 +1177,30 @@ class Trader:
                           timeframe=pos.get("timeframe"),
                           reason=why, estimated=estimated, order_id=(res or {}).get("order_id"), **why_fields)
             self.publish("trade", ev)
+            # A close is what can cross a switch-off rule, so check it right here.
+            self.check_switch_off(pos["strategy"], pos["symbol"], pos["connection"])
             return ev
+
+    def check_switch_off(self, strategy: Optional[str] = None, symbol: Optional[str] = None,
+                         connection: Optional[str] = None, raise_errors: bool = False) -> List[Dict]:
+        """Apply the user's switch-off rules (``switchoff.check``) and announce every deployment
+        switched off, the same way every other trading event is announced. It only ever turns
+        a deployment off; it never closes a position."""
+        try:
+            fired = switchoff.check(strategy, symbol, connection)
+        except Exception as e:  # noqa: BLE001 - report loudly, never kill the caller
+            if raise_errors:
+                raise
+            msg = f"could not check the switch-off rule: {e}"
+            if msg != getattr(self, "_switch_off_error", None):   # once per distinct problem, not every 15 s
+                self._switch_off_error = msg
+                self.publish("trade", _journal("failed", strategy=strategy, symbol=symbol,
+                                               connection=connection, error=msg, action="switch_off"))
+            return []
+        self._switch_off_error = None
+        for ev in fired:
+            self.publish("trade", ev)
+        return fired
 
     # ------------------------------------------------------------ extra exits
     def manage_exits(self, strategy: str, symbol: str, connection: str, candles: List[Dict],
@@ -1626,5 +1662,6 @@ class Trader:
                 "limits": dict(self.cfg["limits"]), "limits_are_default": state.limits_are_default(),
                 # what the open-risk and same-side limits measure, so a status read shows the room left
                 "exposure": risk.exposure(self.positions().values()),
+                "switch_off": switchoff.overview(),
                 "execution": {k: self.cfg["execution"].get(k) for k in
                               ("max_slippage_pct", "max_adverse_drift", "max_favourable_drift", "nofill_retries")}}

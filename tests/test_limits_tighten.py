@@ -295,3 +295,67 @@ def test_cli_stop_overshoot_up_works_down_is_refused():
     code, out = _run("limits", "--set", "stop_overshoot_pct=20")
     assert code == 2 and "loosens a limit" in out["error"]
     assert state.load_config()["limits"]["stop_overshoot_pct"] == 30.0
+
+
+# ----------------------------------------------------------------- the switch-off defaults
+SMALLER_IS_STRICTER = ["switch_off_max_drawdown_usd", "switch_off_max_losing_streak",
+                       "switch_off_min_win_rate_after"]
+
+
+@pytest.mark.parametrize("key", SMALLER_IS_STRICTER)
+def test_helper_switch_off_caps_smaller_is_stricter(key):
+    r = state.limits_loosening_reason
+    assert r({key: 3}, {key: None}) is None     # a rule where there was none: stricter
+    assert r({key: 3}, {key: 3}) is None        # equal
+    assert r({key: 2}, {key: 3}) is None        # switches off sooner: stricter
+    assert r({key: None}, {key: None}) is None  # off stays off
+    assert r({key: None}, {key: 3}) == f"switching {key} off (it is 3 now) loosens a limit; {DASH}"
+    assert r({key: 5}, {key: 3}) == f"raising {key} from 3 to 5 loosens a limit; {DASH}"
+
+
+def test_helper_switch_off_min_win_rate_higher_is_stricter():
+    r, key = state.limits_loosening_reason, "switch_off_min_win_rate_pct"
+    assert r({key: 40}, {key: None}) is None
+    assert r({key: 40}, {key: 40}) is None
+    assert r({key: 45.5}, {key: 40}) is None    # a higher bar to stay on: stricter
+    assert r({key: None}, {key: None}) is None
+    assert r({key: None}, {key: 40}) == f"switching {key} off (it is 40 now) loosens a limit; {DASH}"
+    assert r({key: 30}, {key: 40}) == f"lowering {key} from 40 to 30 loosens a limit; {DASH}"
+
+
+@pytest.mark.parametrize("key", SMALLER_IS_STRICTER + ["switch_off_min_win_rate_pct"])
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), 0, -1, "lots", True])
+def test_helper_switch_off_refuses_non_numbers_and_non_positive(key, bad):
+    assert state.limits_loosening_reason({key: bad}, {key: None}) is not None
+
+
+@pytest.mark.parametrize("key", SMALLER_IS_STRICTER + ["switch_off_min_win_rate_pct"])
+def test_helper_switch_off_refuses_any_change_from_a_broken_stored_value(key):
+    assert "not a number" in state.limits_loosening_reason({key: 1}, {key: "lots"})
+    assert "not a number" in state.limits_loosening_reason({key: None}, {key: "lots"})
+
+
+def test_cli_switch_off_defaults_on_and_stricter_work_off_and_looser_are_refused():
+    code, out = _run("limits", "--set", "switch_off_max_losing_streak=4",
+                     "--set", "switch_off_min_win_rate_pct=40", "--set", "switch_off_min_win_rate_after=20")
+    assert code == 0
+    code, out = _run("limits", "--set", "switch_off_max_losing_streak=3",
+                     "--set", "switch_off_min_win_rate_pct=45", "--set", "switch_off_min_win_rate_after=10")
+    assert code == 0
+    lim = state.load_config()["limits"]
+    assert (lim["switch_off_max_losing_streak"], lim["switch_off_min_win_rate_pct"],
+            lim["switch_off_min_win_rate_after"]) == (3, 45, 10)
+    for pair in ("switch_off_max_losing_streak=null", "switch_off_max_losing_streak=5",
+                 "switch_off_min_win_rate_pct=30", "switch_off_min_win_rate_after=30"):
+        before = state.config_path().read_text()
+        code, out = _run("limits", "--set", pair)
+        assert code == 2 and "loosens a limit" in out["error"], pair
+        assert state.config_path().read_text() == before
+
+
+def test_dashboard_can_still_switch_a_switch_off_default_off():
+    assert _run("limits", "--set", "switch_off_max_drawdown_usd=50")[0] == 0
+    code, out = _run("limits", "--set", "switch_off_max_drawdown_usd=null")
+    assert code == 2 and "loosens a limit" in out["error"]
+    out = dashboard.apply_limits({"switch_off_max_drawdown_usd": None}, source="dashboard")
+    assert out["limits"]["switch_off_max_drawdown_usd"] is None

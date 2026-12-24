@@ -372,6 +372,10 @@ one you are about to do:
   its stop-loss at the exchange, because nothing is deciding for it any more.
 - **"stop everything"** - `$CLI kill`. Closes every position at once. An emergency stop.
 
+A live strategy can also be switched to off **automatically** by a switch-off rule the user
+decided in advance (`$CLI switch-off`, see the trade skill). Ask the user for its numbers;
+never pick them.
+
 `activate` and `deactivate` still work as the old names for the first and second of these,
 but say what you are doing in the user's words, not in either spelling.
 

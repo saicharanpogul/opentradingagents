@@ -20,7 +20,7 @@ export function savePrefs(){ try { localStorage.setItem(PREF_KEY, JSON.stringify
 export function saveRead(){ try { localStorage.setItem(READ_KEY, String(AL.readTs)); } catch (e){ /* not persisted */ } }
 /* The panel's list is built from data the page already holds: the approvals waiting now, the
    trade journal, and the signal log. Nothing new is stored and no endpoint is added. */
-const ALERTED = new Set(["opened", "closed", "approval_requested", "rejected", "failed", "close_failed", "open_unprotected", "nofill", "skipped", "kill_switch", "missing_but_protected", "open_unknown"]);
+const ALERTED = new Set(["opened", "closed", "approval_requested", "rejected", "failed", "close_failed", "open_unprotected", "nofill", "skipped", "kill_switch", "switched_off", "missing_but_protected", "open_unknown"]);
 /* The alert title with only its key word coloured (rejected red, EXIT in the signal colour);
    the rest stays calm. The plain title is kept for desktop notifications. */
 function alKeyTitle(it){
@@ -47,6 +47,7 @@ function tradeTitle(e){
     case "nofill": return `No fill · ${sideSym}`;
     case "skipped": return `Skipped · ${sideSym}`;
     case "kill_switch": return e.on === false ? "Trading resumed" : "All trading stopped";
+    case "switched_off": return `Switched off by your rule · ${e.symbol || ""}`;
     default: return sideSym || String(e.event || "");
   }
 }
@@ -63,7 +64,7 @@ export function recentAlerts(){
   for (const e of journal()){
     if (!ALERTED.has(e.event)) continue;
     const tone = e.event === "closed" && isNum(e.pnl) ? (e.pnl >= 0 ? "up" : "down")
-      : e.event === "rejected" || e.event === "failed" || e.event === "close_failed" || e.event === "open_unprotected" || e.event === "nofill" || e.event === "missing_but_protected" || e.event === "open_unknown" ? "down"
+      : e.event === "rejected" || e.event === "failed" || e.event === "close_failed" || e.event === "open_unprotected" || e.event === "nofill" || e.event === "switched_off" || e.event === "missing_but_protected" || e.event === "open_unknown" ? "down"
       : e.event === "opened" ? "up" : "";
     // for a refusal/failure, add the plain reason (never the raw venue text) to the sub line
     const errish = ["rejected", "failed", "close_failed", "nofill", "skipped"].includes(e.event);
@@ -74,7 +75,7 @@ export function recentAlerts(){
                 rejected: ["refused", "rejected", "k-down"], failed: ["refused", "failed", "k-down"],
                 open_unprotected: ["refused", "Open without a stop", "k-down"],
                 close_failed: ["refused", "close", "k-down"], nofill: ["refused", "No fill", "k-down"],
-                skipped: ["skipped", "Skipped", "k-skip"], missing_but_protected: ["risk", "stop is live", "k-risk"], open_unknown: ["risk", "Fill unknown", "k-down"]};
+                skipped: ["skipped", "Skipped", "k-skip"], switched_off: ["risk", "Switched off", "k-down"], missing_but_protected: ["risk", "stop is live", "k-risk"], open_unknown: ["risk", "Fill unknown", "k-down"]};
     const [glyph, key, ktone] = GK[e.event] || ["signal", "", ""];
     out.push({ts: tsMs(e.at) || 0, title: tradeTitle(e),
       sub: [e.strategy, e.connection, reason].filter(Boolean).join(" · "),

@@ -9,7 +9,7 @@ from typing import List, Optional
 
 from . import (__version__, backtest, costs as costs_mod, dashboard, data, deployments, exits, floor_odds,
                library, markets, nearby, newsgate, paper, pauses, pooled, random_entry, review, risk, share, spec, state,
-               trader, universes, variants)
+               switchoff, trader, universes, variants)
 
 
 def _print(obj) -> None:
@@ -505,7 +505,7 @@ def cmd_promote(args) -> None:
             raise SystemExit("--venue is needed for real money: which exchange or broker it trades on")
         paper.check_ready(args.name, args.symbol, state.load_config(), args.anyway)
         res = deployments.go_live(args.name, args.symbol, args.venue, args.account, args.approval,
-                                  tags=state.agent_tags())
+                                  switch_off=_pairs(args.switch_off) or None, tags=state.agent_tags())
     _print({"promoted": res, "running": deployments.for_strategy(args.name, args.symbol)})
 
 
@@ -566,7 +566,7 @@ def cmd_discard(args) -> None:
 
 
 def cmd_deployments(args) -> None:
-    _print({"deployments": deployments.summary()})
+    _print({"deployments": switchoff.annotate(deployments.summary())})
 
 
 def cmd_agent(args) -> None:
@@ -758,23 +758,32 @@ def cmd_profile(args) -> None:
     _print(out)
 
 
+def _pairs(pairs: Optional[List[str]]) -> dict:
+    """KEY=VALUE pairs, each value read as JSON when it is JSON (so 4 is a number, null is unset)."""
+    out = {}
+    for pair in pairs or []:
+        k, _, v = pair.partition("=")
+        try:
+            out[k] = json.loads(v)
+        except json.JSONDecodeError:
+            out[k] = v
+    return out
+
+
 def cmd_limits(args) -> None:
     """Show the hard limits, or change them to what the user actually chose."""
     cfg = state.load_config()
-    proposed = {}
-    for pair in args.set or []:
-        k, _, v = pair.partition("=")
+    proposed = _pairs(args.set)
+    for k in proposed:
         if k not in state.DEFAULT_CONFIG["limits"]:
             raise ValueError(f"unknown limit {k!r}. Known: {', '.join(state.DEFAULT_CONFIG['limits'])}")
-        try:
-            value = json.loads(v)
-        except json.JSONDecodeError:
-            value = v
         # A bad value for an exposure cap (0, a fractional position count) is refused here
         # with a plain sentence, before anything is written.
-        proposed[k] = risk.validate_limit(k, value)
+        proposed[k] = risk.validate_limit(k, proposed[k])
     changed = {}
     if proposed:
+        # the default switch-off rule is checked as a whole before anything is written
+        switchoff.validate_limits({**cfg["limits"], **proposed})
         # The CLI may only tighten. If any value in this command loosens a limit (or sets the
         # floor for the first time), refuse the whole command, write nothing, and say where to
         # go. Loosening is a decision the user makes in the dashboard, not the agent's to make.
@@ -788,6 +797,8 @@ def cmd_limits(args) -> None:
         # record which agent set these, so the Desk's recent-actions panel can say so (a person
         # typing the command themselves is attributed to "agent", not to any named agent)
         trader._journal("limits_set", changed=changed, **state.agent_tags())
+        if any(k in switchoff.CONFIG_KEYS for k in changed):
+            switchoff.sync_defaults()   # count from now for every deployment the default covers
     # Show any pause running right now (so `limits --set` output can say whether a pause it just
     # switched on is already pausing), through the same function the dashboard uses.
     rows, torn = trader._journal_rows()
@@ -804,6 +815,29 @@ def cmd_market(args) -> None:
     if args.connection:
         ad = trader.Trader(cfg).adapter(args.connection)
     _print(markets.resolve(args.symbol, ad, args.connection).as_dict())
+
+
+def cmd_switch_off(args) -> None:
+    """Show, set or clear the switch-off rule the user decided for a live strategy."""
+    changes = _pairs(args.set)
+    if changes or args.clear:
+        if not args.name or not args.symbol:
+            raise ValueError("say which strategy and market: switch-off <strategy> --symbol <SYMBOL> --set ...")
+        if changes and args.clear:
+            raise ValueError("give --set or --clear, not both")
+        res = switchoff.set_rule(args.name, args.symbol, args.connection, changes, source=state.agent_source(),
+                                 clear=args.clear)
+        _print({"switch_off": res, "rules": switchoff.overview()})
+        return
+    rows = switchoff.overview()
+    if args.name:
+        rows = [r for r in rows if r["strategy"] == args.name
+                and (not args.symbol or r["symbol"] == args.symbol.upper())
+                and (not args.connection or r["connection"] == args.connection)]
+    lim = state.load_config()["limits"]
+    _print({"rules": rows, "default": switchoff.defaults(lim) or None,
+            "hint": None if rows else "No switch-off rule is set. The user chooses the numbers; "
+                                      "none are set by default."})
 
 
 def cmd_trading(args) -> None:
@@ -1048,6 +1082,15 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("limits", cmd_limits, "show the hard limits, or set them to what the user chose")
     sp.add_argument("--set", action="append", metavar="KEY=VALUE",
                     help="e.g. --set max_risk_per_trade_usd=1 --set max_daily_loss_usd=2")
+    sp = add("switch-off", cmd_switch_off,
+             "show or set the rule that switches a live strategy to off when it crosses it")
+    sp.add_argument("name", nargs="?")
+    sp.add_argument("--symbol")
+    sp.add_argument("--connection", help="which live venue, when it trades on more than one")
+    sp.add_argument("--set", action="append", metavar="KEY=VALUE",
+                    help="e.g. --set max_drawdown_usd=50 --set max_losing_streak=4 "
+                         "--set min_win_rate_pct=35 --set min_win_rate_after=20 (null removes one)")
+    sp.add_argument("--clear", action="store_true", help="remove this strategy's own rule")
     sp = add("promote", cmd_promote, "send a strategy to paper, or to real money at a venue")
     sp.add_argument("name")
     sp.add_argument("--symbol", required=True)
@@ -1058,6 +1101,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="ask before every order, or let it trade on its own")
     sp.add_argument("--anyway", action="store_true",
                     help="go live even though the forward test is not ready yet")
+    sp.add_argument("--switch-off", dest="switch_off", action="append", metavar="KEY=VALUE",
+                    help="a switch-off rule the user chose, set with it (see `switch-off`)")
 
     sp = add("news-check", cmd_news_check, "the optional news check before paper or live: what to look for, "
                                            "or record what you found")
