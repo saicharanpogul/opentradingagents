@@ -9,7 +9,8 @@ from typing import List, Optional
 
 from . import (__version__, backtest, costs as costs_mod, dashboard, data, deflated, deployments, exits,
                fingerprint, floor_odds, lessons, library, markets, nearby, newsgate, paper, pauses, pooled,
-               random_entry, review, risk, share, spec, state, trader, universes, variants, versions)
+               random_entry, review, risk, share, spec, state, trader, universes, variants, version_trial,
+               versions)
 
 
 def _print(obj) -> None:
@@ -216,7 +217,8 @@ def _trial_inputs(args, s, fp: Optional[str], this_symbols: List[str],
 
     ``--trials N`` overrides both ends to ``N`` by hand, and the result says so.
     """
-    runs = state.read_runs()
+    # A side-by-side trial runs a version on a market, so it is a try too (version_trial.tries).
+    runs = state.read_runs() + version_trial.tries()
     this_run = {"strategy": s.name, "fingerprint": fp, "symbols": this_symbols,
                 "timeframe": s.timeframe, "version": s.version,
                 "params": {**(s.params or {}), **_params(args.param)},
@@ -717,6 +719,33 @@ def cmd_version_switch(args) -> None:
         _print({"error": str(e), "switched": False, "missing": e.missing, "says": str(e)})
         sys.exit(2)
     _print(res)
+
+
+def cmd_version_trial(args) -> None:
+    """Run an edited version of a running strategy on paper next to the one that runs, from the same
+    candle, to see whether the edit helps by itself. ``start``, ``status`` or ``end``."""
+    tags = state.agent_tags()
+    try:
+        if args.action == "start":
+            if not args.name or not args.symbol:
+                raise version_trial.TrialRefused("start needs the strategy and --symbol: opentradingagents "
+                                                 "version-trial start <name> --symbol <SYMBOL>.", "usage")
+            _print(version_trial.start(args.name, args.symbol, tags=tags))
+        elif args.action == "status":
+            _print(version_trial.status(args.name, args.symbol, ended=not args.running))
+        else:
+            if not args.name or not args.symbol or args.keep == args.drop:
+                raise version_trial.TrialRefused("end needs the strategy, --symbol and one of --keep or --drop: "
+                                                 "opentradingagents version-trial end <name> --symbol <SYMBOL> --drop, "
+                                                 "or --keep --confirm-switch after the user said yes.", "usage")
+            _print(version_trial.end(args.name, args.symbol, "keep" if args.keep else "drop",
+                                     confirmed=args.confirm_switch, tags=tags))
+    except versions.SwitchRefused as e:
+        _print({"error": str(e), "step": "switch", "missing": e.missing, "says": str(e)})
+        sys.exit(2)
+    except version_trial.TrialRefused as e:
+        _print({"error": e.says, "step": e.step, "says": e.says})
+        sys.exit(2)
 
 
 def cmd_version_lock(args) -> None:
@@ -1261,6 +1290,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--anyway", action="store_true",
                     help="live only: switch although the backtest or the paper record of this version is not "
                          "there yet, after the user read that")
+    sp = add("version-trial", cmd_version_trial,
+             "run an edited strategy on paper next to the version that runs, from the same candle "
+             "(start, status, end)")
+    sp.add_argument("action", choices=["start", "status", "end"])
+    sp.add_argument("name", nargs="?")
+    sp.add_argument("--symbol")
+    sp.add_argument("--keep", action="store_true", help="end: switch paper to the candidate (live does not move)")
+    sp.add_argument("--drop", action="store_true", help="end: drop the candidate; nothing that runs changes")
+    sp.add_argument("--confirm-switch", action="store_true", help="needed with --keep, after the user said yes")
+    sp.add_argument("--running", action="store_true", help="status: only the trials that run now")
     sp = add("version-lock", cmd_version_lock,
              "whether running strategies stay on the version they started with (on by default)")
     sp.add_argument("--on", action="store_true", help="lock every row that follows the files to them as they are now")

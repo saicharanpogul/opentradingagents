@@ -135,9 +135,27 @@ def _passed(run: dict) -> bool:
     return run.get("verdict") == "pass"
 
 
+def with_trials(runs: List[dict]) -> List[dict]:
+    """``runs`` and every side-by-side trial of the same strategies (``version_trial.tries``):
+    starting a trial runs a version on a market, so it is a try like a backtest. It has the same
+    identity (its fingerprint on its market), so a candidate already backtested there is not
+    counted twice, and it carries no verdict, so it never counts as a pass."""
+    names = {r.get("strategy") for r in runs}
+    if not names:
+        return list(runs)
+    from . import version_trial
+    try:
+        extra = [t for t in version_trial.tries() if t["strategy"] in names]
+    except Exception:  # noqa: BLE001 - an unreadable trial file must not hide the run history
+        extra = []
+    return list(runs) + extra
+
+
 def summary(runs: List[dict]) -> Dict:
     """Per-strategy counts: distinct variants tried and how many passed, overall and per
-    market. ``runs`` are the recorded runs for ONE strategy."""
+    market. ``runs`` are the recorded runs for ONE strategy; its trials are added here."""
+    n_runs = len(runs)
+    runs = with_trials(runs)
     ident = version_resolver(runs)
     tried = set()
     passed = set()
@@ -158,7 +176,7 @@ def summary(runs: List[dict]) -> Dict:
         for m in markets.values()
     ]
     return {
-        "runs": len(runs),
+        "runs": n_runs,
         "variants_tried": len(tried),
         "variants_passed": len(passed),
         "versions_tried": len(versions),
@@ -193,8 +211,10 @@ def for_run(runs: List[dict], run: dict) -> Dict:
     Always returns the counts (so every run can show "N variants tried on this market").
     ``warn`` and ``warning`` are set only on a PASSING run that was the best of at least
     ``WARN_AT`` distinct variants on its market, because that is the case where a pass is
-    weaker evidence; a failing run needs no such caution.
+    weaker evidence; a failing run needs no such caution. The strategy's side-by-side trials
+    count as tries (``with_trials``).
     """
+    runs = with_trials(runs)
     ident = version_resolver(runs)
     mk = market_key(run)
     same = [r for r in runs if market_key(r) == mk]

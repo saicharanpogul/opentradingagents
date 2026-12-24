@@ -29,7 +29,7 @@ from typing import Dict, List, Optional, Tuple
 
 from . import (backtest, costs, data, deployments, desk_stats, effective_bets as effbets, exits,
                floor_odds, lessons, library, live_accounts, newsgate, paper, review, risk, signals, spec, state,
-               strategy_page, trader, variants, versions)
+               strategy_page, trader, variants, version_trial, versions)
 from .providers import hyperliquid
 from . import secrets
 from .wsclient import WebSocket
@@ -1419,6 +1419,14 @@ class _Handler(BaseHTTPRequestHandler):
                                               q.get("mode") or "paper", q.get("venue") or None, self.live.cfg))
             except Exception as e:  # noqa: BLE001
                 self._json(404, {"error": str(e)})
+        elif u.path == "/api/trial":
+            # The side-by-side trials of one strategy and market (version_trial.py), open ones scored
+            # on the candles the card reads. Names come from files: the page escapes all of it.
+            try:
+                self._json(200, version_trial.status(q.get("strategy") or None, q.get("symbol") or None,
+                                                     self.live.cfg))
+            except Exception as e:  # noqa: BLE001
+                self._json(404, {"error": str(e)})
         elif u.path == "/api/library":
             self._json(200, library.search(
                 kind=q.get("kind", "indicators"), q=q.get("q", ""), family=q.get("family") or None,
@@ -1604,6 +1612,28 @@ class _Handler(BaseHTTPRequestHandler):
                     return self._json(409, {"error": str(e), "refused": True, "missing": e.missing,
                                             "can_anyway": all(m.get("escapable") for m in e.missing)})
                 threading.Thread(target=self.live.sync_active, daemon=True).start()
+                self.live.publish("state", self.live.snapshot())
+                return self._json(200, res)
+            elif u.path in ("/api/trial/start", "/api/trial/end"):
+                # Paper only, but keep switches the paper row, so like a switch it is the user's own
+                # choice on the page (a browser sends one of these headers with a POST, a script does
+                # not); an agent uses version-trial from the CLI, keep with --confirm-switch.
+                if not (self.headers.get("Origin") or self.headers.get("Sec-Fetch-Site")):
+                    return self._json(403, {"error": "this is the user's own choice: make it on the dashboard page, "
+                                                     "or from the CLI with version-trial"})
+                try:
+                    if u.path == "/api/trial/start":
+                        res = version_trial.start(body["strategy"], body["symbol"], self.live.cfg,
+                                                  tags=deployments.DASHBOARD)
+                    else:
+                        res = version_trial.end(body["strategy"], body["symbol"], body.get("outcome") or "",
+                                                confirmed=True, cfg=self.live.cfg, tags=deployments.DASHBOARD)
+                except versions.SwitchRefused as e:
+                    return self._json(409, {"error": str(e), "refused": True, "missing": e.missing})
+                except version_trial.TrialRefused as e:
+                    return self._json(409, {"error": e.says, "refused": True, "step": e.step})
+                if res.get("switch"):
+                    threading.Thread(target=self.live.sync_active, daemon=True).start()
                 self.live.publish("state", self.live.snapshot())
                 return self._json(200, res)
             elif u.path == "/api/stop":

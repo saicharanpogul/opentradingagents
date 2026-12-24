@@ -149,6 +149,17 @@ def _other_version(pos: Dict, sig: Dict) -> bool:
     return bool(a and b and a != b)
 
 
+def _paper_only(sig: Dict) -> Optional[Dict]:
+    """An entry of a version that is a paper-only candidate in a side-by-side trial
+    (``version_trial.py``) never reaches a venue: journalled as skipped, with the reason."""
+    from . import version_trial
+    why = version_trial.blocks(sig)
+    if not why:
+        return None
+    return _journal("skipped", signal=sig.get("id"), strategy=sig.get("strategy"), symbol=sig.get("symbol"),
+                    reason=why)
+
+
 def _journal(event: str, **fields) -> Dict:
     """Append one entry. One write call on a file opened for appending, so entries from two
     processes never interleave; and if the last entry was cut off (a crash mid-write), a new
@@ -560,6 +571,9 @@ class Trader:
         """Called once per NEW signal. settings = {"connection", "mode": off|ask|auto}."""
         if not settings or not settings.get("connection"):
             return None
+        held_out = _paper_only(sig)
+        if held_out:
+            return held_out
         self._refresh_config()  # size and check against the limits on disk right now
         if settings.get("mode", "off") == "off":
             # Off means stop TRADING, not abandon a trade. An exit for a position this engine
@@ -622,6 +636,9 @@ class Trader:
         the qty on the approval (ask). An adverse move shrinks the stop distance, which would grow the
         re-sized qty past what the user saw; the cap keeps the size at or below that. Risk can fall,
         size never rises."""
+        held_out = _paper_only(sig)   # also an approval raised before its version became a candidate
+        if held_out:
+            return held_out
         if time.time() > sig["expires_at"]:
             ev = _journal("skipped", signal=sig["id"], strategy=sig["strategy"], symbol=sig["symbol"],
                           reason="the signal expired before it could be placed")

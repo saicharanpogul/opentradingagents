@@ -672,8 +672,9 @@ def status(row: Dict, cfg: Optional[Dict] = None, held: Optional[Dict[str, Dict]
 
 
 def annotate(summary_rows: List[Dict], cfg: Optional[Dict] = None) -> List[Dict]:
-    """deployments.summary() rows with each deployment's version status added under ``version``."""
-    from . import trader
+    """deployments.summary() rows with each deployment's version status added under ``version``,
+    and a paper row's open side-by-side trial under ``trial``."""
+    from . import trader, version_trial
     cfg = cfg if cfg is not None else state.load_config()
     held = state.read_json(trader.POSITIONS, {})
     for row in summary_rows:
@@ -682,6 +683,11 @@ def annotate(summary_rows: List[Dict], cfg: Optional[Dict] = None) -> List[Dict]
                 d["version"] = status(d, cfg, held)
             except Exception as e:  # noqa: BLE001 - one unreadable row must not hide the others
                 d["version"] = {"problem": str(e), "says": f"Its version could not be read: {e}"}
+        if row.get("paper"):
+            try:   # a side-by-side trial on this market: the file only, no candles (version_trial.py)
+                row["paper"]["trial"] = version_trial.brief(row["strategy"], row["symbol"])
+            except Exception:  # noqa: BLE001 - an unreadable trial file must not hide the rows
+                row["paper"]["trial"] = None
     return summary_rows
 
 
@@ -720,8 +726,12 @@ CONFIRM_SAYS = ("Switching makes a running strategy trade by its edited rules. A
 
 def switch(strategy: str, symbol: str, mode: str = "paper", venue: Optional[str] = None,
            cfg: Optional[Dict] = None, anyway: bool = False, confirmed: bool = False,
-           tags: Optional[Dict] = None) -> Dict:
+           tags: Optional[Dict] = None, ending_trial: Optional[str] = None) -> Dict:
     """Make one row run the strategy's files as they are now.
+
+    While a side-by-side trial runs on this market (``version_trial.py``), paper keeps the version
+    the trial compares against and no row is switched to the trial's candidate; only ending the
+    trial with keep (``ending_trial``, its id) moves paper to it.
 
     Paper: the paper record starts again from now, because the old one describes other rules (its
     dates stay in the journal). Live: the same checks as going live, for this exact version: a
@@ -751,6 +761,11 @@ def switch(strategy: str, symbol: str, mode: str = "paper", venue: Optional[str]
     if s_new.is_universe:
         raise ValueError(deployments.universe_refusal(strategy))
     fp_new = fingerprint.of(s_new)
+    from . import version_trial
+    try:
+        version_trial.guard_switch(strategy, symbol, mode, fp_new, ending_trial)
+    except version_trial.TrialRefused as e:
+        raise SwitchRefused(e.says, [{"step": "trial", "escapable": False, "says": e.says}]) from e
     if row.get("fingerprint") == fp_new and not follows(row, cfg):
         return {"switched": False, "strategy": strategy, "symbol": symbol, "mode": mode, "venue": row.get("venue"),
                 "fingerprint": fp_new, "says": f"It already runs this version ({short(fp_new)}). Nothing changed."}
@@ -834,10 +849,14 @@ def set_lock(on: bool, confirmed: bool = False, tags: Optional[Dict] = None) -> 
     is locked to them as they are now, so what it runs does not change at that moment. A paper
     row whose files changed meanwhile starts its record again, as a switch does. With the lock
     already on this changes no version: an edit reaches a locked row only through ``switch``."""
-    from . import deployments
+    from . import deployments, version_trial
     items = deployments.load()
     lives = [d for d in items if d["mode"] == "live"]
     if not on:
+        try:
+            version_trial.guard_lock_off()
+        except version_trial.TrialRefused as e:
+            raise SwitchRefused(e.says, [{"step": "trial", "escapable": False, "says": e.says}]) from e
         if lives and not confirmed:
             msg = (f"With the lock off, {len(lives)} live row{'s' if len(lives) != 1 else ''} would trade every "
                    f"edit at the next candle, with no check. Ask the user first; with their yes, run it again "
@@ -891,8 +910,9 @@ def set_lock(on: bool, confirmed: bool = False, tags: Optional[Dict] = None) -> 
 
 def cleanup() -> List[str]:
     """Remove the copies nothing uses: no row runs them, no open position or waiting request was
-    made under them, and no row stopped using them in the last day."""
-    from . import deployments, trader
+    made under them, no side-by-side trial reads them, and no row or trial stopped using them in
+    the last day."""
+    from . import deployments, trader, version_trial
     root = _root()
     if not root.exists():
         return []
@@ -913,6 +933,7 @@ def cleanup() -> List[str]:
         for a in state.read_json(trader.APPROVALS, {}).values():
             sig = a.get("signal") or {}
             keep.add((sig.get("strategy"), sig.get("fingerprint")))
+        keep.update(version_trial.kept_fingerprints())   # both sides of a side-by-side trial
         for fpdir in sorted(root.iterdir()):
             if fpdir.name.startswith("."):
                 try:
