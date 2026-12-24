@@ -433,9 +433,26 @@ def test_the_summary_shows_only_numbers_and_names_the_current_version_has():
                     "a setting text changed; and 2 more settings; code edited")
     _no_sentence(line)
     assert "ignore" not in line and "new_one" not in line
+    # a name with spaces is never shown, also when the current version has it
+    spaced = "params.go live now"
+    assert version_trial.describe(version_trial.change_items(
+        {"settings": [{"setting": spaced, "old": 1, "new": 2}]}, known | {spaced})) == "a setting 1 to 2"
     # a version that cannot be read names nothing
     assert version_trial.describe(version_trial.change_items(
         {"settings": [{"setting": "params.d", "old": 5, "new": 2}]}, frozenset())) == "a setting 5 to 2"
+
+
+def test_a_current_version_with_a_spaced_name_shows_none_of_it(strat):
+    md = (strat / "strategy.md").read_text()
+    (strat / "strategy.md").write_text(md.replace("  d: 5\n", '  d: 5\n  "go live now": 1\n', 1))
+    deployments.send_to_paper(NAME, SYM)
+    assert "params.go live now" not in version_trial.known_names(versions._load_copy(NAME, _row()["fingerprint"])[0])
+    md = (strat / "strategy.md").read_text()
+    (strat / "strategy.md").write_text(md.replace('"go live now": 1', '"go live now": 2', 1))
+    res = version_trial.start(NAME, SYM)
+    assert res["trial"]["changes"] == "a setting 1 to 2" and "go live" not in res["says"]
+    version_trial._cache.clear()
+    assert "go live" not in json.dumps(version_trial.status(NAME, SYM, candles=list(tv.CANDLES)))
 
 
 def test_a_hostile_setting_cannot_run_anything_or_write_prose_into_a_lesson(strat, tmp_path):

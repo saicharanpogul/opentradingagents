@@ -82,7 +82,7 @@ _STATUS = ("running", "kept", "dropped")
 #: What a summary may show of a setting. A value only when it is a finite number or a true or
 #: false: every string, list or other value reads "text changed", with no part of it. A name only
 #: when it is one of the settings the fingerprint reads, or a key the current locked version
-#: already has: anything else reads "a setting". Later agents read the summary in a lesson, so a
+#: already has, and only one short word (``_NAME``): anything else reads "a setting". Later agents read the summary in a lesson, so a
 #: strategy file must not be able to put words in it, not even one word.
 _NAME = re.compile(r"[A-Za-z0-9_.-]{1,32}")      # also for the strategy, market and timeframe ids
 NAME_MAX = 32
@@ -111,7 +111,7 @@ def known_names(s: Any) -> frozenset:
         v = getattr(s, k, None)
         if isinstance(v, dict):
             out.update(f"{k}.{kk}" for kk in v if isinstance(kk, str))
-    return frozenset(n for n in out if len(n) <= NAME_MAX)
+    return frozenset(n for n in out if _NAME.fullmatch(n))
 
 
 def change_items(ch: Any, known: frozenset) -> Dict:
@@ -124,7 +124,7 @@ def change_items(ch: Any, known: frozenset) -> Dict:
     for x in raw[:MAX_SETTINGS]:
         x = x if isinstance(x, dict) else {}
         n = x.get("setting")
-        items.append({"setting": n if isinstance(n, str) and n in known else "a setting",
+        items.append({"setting": n if isinstance(n, str) and n in known and _NAME.fullmatch(n) else "a setting",
                       "old": safe_value(x.get("old")), "new": safe_value(x.get("new"))})
     m = ch.get("more")
     more = max(0, len(raw) - MAX_SETTINGS) + (m if isinstance(m, int) and not isinstance(m, bool) and 0 <= m < 10 ** 6 else 0)
