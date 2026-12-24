@@ -66,6 +66,9 @@ from . import backtest, costs as costs_mod, exits, fingerprint, state, versions
 FILE = "version_trials.json"
 #: Closed trades that differ between the two before any verdict but "too early".
 MIN_DIFFERING = 20
+#: Candles both versions need before they are scored at all (``paper.MIN_BARS``, said here so the
+#: verdict sentence can be made without importing paper).
+MIN_BARS_SCORED = 50
 #: How many times its noise the gap must be before it is called better or worse.
 BAR = 3.0
 #: Differing trades kept in an ended trial's record (the counts are always whole).
@@ -76,34 +79,72 @@ _STATUS = ("running", "kept", "dropped")
 
 # ------------------------------------------------------------------ plain text and commands
 
-#: What a summary or a lesson may hold. Everything else, from a strategy file or a hand edit,
-#: becomes a space: a later agent reads these, so a file must not be able to write prose into them.
-_NOT_PLAIN = re.compile(r"[^A-Za-z0-9 ._:;+\-=/%,()]")
+#: What a summary may show of a setting, by type: a value only when it is a finite number, a
+#: true or false, or one short token; a name only when it is one short token. Anything else (text
+#: with spaces, a list, a long string, a lookalike character) is shown as fixed words, with no part
+#: of it, because later agents read the summary in a lesson and a file must not speak to them.
+_TOKEN = re.compile(r"[A-Za-z0-9_.-]{1,24}")
+_NAME = re.compile(r"[A-Za-z0-9_.-]{1,32}")
+MAX_SETTINGS = 4
+TEXT_CHANGED = "text changed"
 
 
-def plain(v: Any, limit: int) -> str:
-    """A short, plain form of a value: control and invisible characters and anything outside a
-    small set become spaces, runs of space collapse, and a long value is cut."""
-    text = v if isinstance(v, str) else json.dumps(v, sort_keys=True, default=str)
-    text = "".join(" " if unicodedata.category(c)[0] == "C" else c for c in text)
-    text = " ".join(_NOT_PLAIN.sub(" ", text).split())
-    return text if len(text) <= limit else text[:max(0, limit - 3)].rstrip() + "..."
+def safe_value(v: Any) -> Optional[str]:
+    """The value as shown, or None when only "text changed" may be said of it."""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, int):
+        return str(v) if abs(v) < 10 ** 15 else None
+    if isinstance(v, float):
+        return f"{v:g}" if math.isfinite(v) else None
+    if isinstance(v, str) and _TOKEN.fullmatch(v):
+        return v
+    if v == "(not set)":        # versions.changes: the setting is missing on that side
+        return "unset"
+    return None
+
+
+def safe_name(n: Any) -> str:
+    return n if isinstance(n, str) and _NAME.fullmatch(n) else "a setting"
+
+
+def change_items(ch: Dict) -> Dict:
+    """What the candidate changed, reduced to what may be shown: each setting as a safe name and
+    its old and new value (None for "text changed"), at most ``MAX_SETTINGS``, and whether code was
+    edited. Run on what ``versions.changes`` found, and again on whatever a stored record holds."""
+    raw = ch.get("settings") if isinstance(ch, dict) else None
+    raw = raw if isinstance(raw, list) else []
+    items = []
+    for x in raw[:MAX_SETTINGS]:
+        x = x if isinstance(x, dict) else {}
+        items.append({"setting": safe_name(x.get("setting")), "old": safe_value(x.get("old")),
+                      "new": safe_value(x.get("new"))})
+    more = max(0, len(raw) - MAX_SETTINGS) + (int(ch.get("more") or 0) if isinstance(ch.get("more"), int)
+                                              and not isinstance(ch.get("more"), bool) and 0 <= ch["more"] < 10 ** 6 else 0)
+    code = ch.get("code") if isinstance(ch, dict) else None
+    return {"settings": items, "more": more, "code": bool(code)}
+
+
+def describe(items: Dict) -> str:
+    """The one line for a change, made only from ``change_items``. The only helper that writes it."""
+    items = change_items(items)
+    parts = []
+    for x in items["settings"]:
+        if x["old"] is None or x["new"] is None:
+            parts.append(f"{x['setting']} {TEXT_CHANGED}")
+        else:
+            parts.append(f"{x['setting']} {x['old']} to {x['new']}")
+    if items["more"]:
+        parts.append(f"and {items['more']} more setting{'s' if items['more'] != 1 else ''}")
+    if items["code"]:
+        parts.append("code edited")
+    return "; ".join(parts) if parts else "nothing that changes what it does"
 
 
 def command(*words: Any) -> str:
     """A command line to show or to run, every word quoted for a POSIX shell (shlex.quote), so no
     value can run anything. A plain word is left as it is, so the line still reads normally."""
     return " ".join(shlex.quote(str(w)) for w in words)
-
-
-def summary(ch: Dict) -> str:
-    """What the candidate changed, for the record, the page and a lesson: setting names with their
-    old and new values, each short, and "code edited". Never the text of a file."""
-    parts = [f"{plain(x['setting'], 32)} {plain(x['old'], 24)} to {plain(x['new'], 24)}"
-             for x in (ch.get("settings") or [])]
-    if ch.get("code"):
-        parts.append("code edited")
-    return plain("; ".join(parts), 160) if parts else "nothing that changes what it does"
 
 
 class TrialRefused(ValueError):
@@ -135,11 +176,20 @@ def _clean(rec: Any) -> Optional[Dict]:
            "candidate": {"fingerprint": cand["fingerprint"], "paper_only": True},
            "costs": {"fee_bps": float(c.get("fee_bps") or 0.0), "slippage_bps": float(c.get("slippage_bps") or 0.0),
                      "label": c.get("label")},
-           "changes": plain(rec.get("changes"), 160) if isinstance(rec.get("changes"), str) else "",
+           # the change is kept as items and its line is made again here, so a hand edit of the
+           # file cannot put words in it (a stored line on its own is not trusted at all)
+           "change_items": change_items(rec.get("change_items") if isinstance(rec.get("change_items"), dict) else {}),
            "started_by": rec.get("started_by") if isinstance(rec.get("started_by"), dict) else {}}
-    for k in ("ended_at", "outcome", "ended_by", "final", "lesson", "switch"):
+    out["changes"] = describe(out["change_items"]) if isinstance(rec.get("change_items"), dict) else "an edit"
+    for k in ("ended_at", "outcome", "ended_by", "final", "switch"):
         if k in rec:
             out[k] = rec[k]
+    if "final" in out:
+        out["final"] = _clean_final(out["final"], out)
+        if out["final"] is None:
+            out.pop("final")
+    if out["status"] != "running" and out.get("final"):
+        out["lesson"] = _lesson(out, out["final"], "kept and switched paper to it" if out["status"] == "kept" else "dropped")
     return out
 
 
@@ -297,7 +347,8 @@ def start(strategy: str, symbol: str, cfg: Optional[Dict] = None, tags: Optional
     charged = costs_mod.charge(cfg, strategy, symbol)
     costs = {"fee_bps": float(charged["fee_bps"]), "slippage_bps": float(charged["slippage_bps"]),
              "label": charged.get("label")}
-    what = summary(versions.changes(cur, cand))
+    ch_items = change_items(versions.changes(cur, cand))
+    what = describe(ch_items)
     now = int(time.time())
     with versions.edit_lock():
         fp = versions.save(cand)
@@ -310,7 +361,7 @@ def start(strategy: str, symbol: str, cfg: Optional[Dict] = None, tags: Optional
         rec = _clean({"id": f"{strategy}@{symbol}@{now}", "strategy": strategy, "symbol": symbol,
                       "timeframe": cur.timeframe, "since": now, "status": "running",
                       "current": {"fingerprint": cur_fp}, "candidate": {"fingerprint": fp},
-                      "costs": costs, "changes": what, "started_by": tags or {}})
+                      "costs": costs, "change_items": ch_items, "started_by": tags or {}})
         items.append(rec)
         _save(items)
     state.journal(EVENT, event_kind="started", strategy=strategy, symbol=symbol, current=cur_fp,
@@ -352,35 +403,112 @@ def match(a: List[Dict], b: List[Dict]) -> Tuple[int, List[Dict], List[Dict]]:
     return sum(common.values()), own(a), own(b)
 
 
-def verdict(cur_only: List[float], cand_only: List[float], same: int, size_differs: bool = False) -> Dict:
+def verdict(cur_only: List[float], cand_only: List[float], same: int, size_differs: bool = False,
+            bars: Optional[int] = None, timeframe: Optional[str] = None) -> Dict:
     """The honest verdict from the R of the trades that differ. See the module doc for the rule."""
     n = len(cur_only) + len(cand_only)
-    base = {"differing": n, "same": same, "need": MIN_DIFFERING, "bar": BAR, "gap": None,
-            "candidate_r": round(sum(cand_only), 2), "current_r": round(sum(cur_only), 2)}
+    v = {"differing": n, "same": same, "need": MIN_DIFFERING, "bar": BAR, "gap": None,
+         "candidate_r": round(sum(cand_only), 2), "current_r": round(sum(cur_only), 2),
+         "candidate_n": len(cand_only), "current_n": len(cur_only), "size_differs": bool(size_differs),
+         "bars": bars, "timeframe": timeframe if isinstance(timeframe, str) and _NAME.fullmatch(timeframe) else None}
     if n == 0:
-        if same >= MIN_DIFFERING:
-            tail = (" They differ only in size, which this trial cannot tell apart from luck; compare their "
-                    "worst drops." if size_differs else "")
-            return {**base, "state": "same",
-                    "says": f"No difference in what they trade: all {same} closed trades were the same.{tail}"}
-        return {**base, "state": "too_early",
-                "says": f"Too early to tell: no closed trade differs yet ({same} alike so far)."}
-    if n < MIN_DIFFERING:
-        return {**base, "state": "too_early",
-                "says": f"Too early to tell: {n} of {MIN_DIFFERING} differing closed trades so far."}
-    d = sum(cand_only) - sum(cur_only)
-    noise = math.sqrt(sum(x * x for x in cur_only + cand_only))
-    gap = d / noise if noise > 0 else 0.0
-    base["gap"] = round(gap, 2)
-    nums = (f"the {len(cand_only)} trades only the candidate made total {sum(cand_only):+.1f}R, the "
-            f"{len(cur_only)} only the current version made {sum(cur_only):+.1f}R: a gap of {abs(gap):.1f} times "
-            f"its noise, where the bar is {BAR:g}")
-    if gap >= BAR:
-        return {**base, "state": "better", "says": f"Better: {nums}."}
-    if gap <= -BAR:
-        return {**base, "state": "worse", "says": f"Worse: {nums}."}
-    return {**base, "state": "no_clear_difference",
-            "says": f"No clear difference: {nums}, so this could be luck."}
+        v["state"] = "same" if same >= MIN_DIFFERING else "too_early"
+    elif n < MIN_DIFFERING:
+        v["state"] = "too_early"
+    else:
+        noise = math.sqrt(sum(x * x for x in cur_only + cand_only))
+        gap = (sum(cand_only) - sum(cur_only)) / noise if noise > 0 else 0.0
+        v["gap"] = round(gap, 2)
+        v["state"] = "better" if gap >= BAR else "worse" if gap <= -BAR else "no_clear_difference"
+    v["says"] = verdict_says(v)
+    return v
+
+
+def verdict_says(v: Dict) -> str:
+    """The sentence of a verdict, made from its numbers alone (also for a record read from disk)."""
+    n, same, st = v["differing"], v["same"], v["state"]
+    if st == "same":
+        tail = (" They differ only in size, which this trial cannot tell apart from luck; compare their "
+                "worst drops." if v.get("size_differs") else "")
+        return f"No difference in what they trade: all {same} closed trades were the same.{tail}"
+    if st == "too_early":
+        if v.get("bars") is not None and v["bars"] < MIN_BARS_SCORED:
+            return (f"Too early to tell: {v['bars']} {v.get('timeframe') or ''} candles since it started, "
+                    f"{n} of {MIN_DIFFERING} differing closed trades so far.").replace("  ", " ")
+        if n == 0:
+            return f"Too early to tell: no closed trade differs yet ({same} alike so far)."
+        return f"Too early to tell: {n} of {MIN_DIFFERING} differing closed trades so far."
+    if st not in ("better", "worse", "no_clear_difference"):
+        return "Not scored."
+    nums = (f"the {v['candidate_n']} trades only the candidate made total {v['candidate_r']:+.1f}R, the "
+            f"{v['current_n']} only the current version made {v['current_r']:+.1f}R: a gap of "
+            f"{abs(v['gap'] or 0):.1f} times its noise, where the bar is {BAR:g}")
+    return {"better": f"Better: {nums}.", "worse": f"Worse: {nums}."}.get(
+        st, f"No clear difference: {nums}, so this could be luck.")
+
+
+def _num(x: Any) -> Optional[float]:
+    return x if isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) else None
+
+
+def _int(x: Any) -> int:
+    return int(x) if _num(x) is not None and 0 <= x < 10 ** 9 else 0
+
+
+_STATES = ("too_early", "better", "worse", "no_clear_difference", "same", "unreadable")
+
+
+def _clean_final(f: Any, t: Dict) -> Optional[Dict]:
+    """An ended trial's numbers, as read from disk: numbers and fixed words only, every sentence made
+    again from them, so a hand edit of the file cannot put text in front of a reader."""
+    if not isinstance(f, dict):
+        return None
+    sides = {}
+    for label in ("current", "candidate"):
+        d = f.get(label) if isinstance(f.get(label), dict) else {}
+        fp = t[label]["fingerprint"]
+        sides[label] = {"fingerprint": fp, "short": versions.short(fp), "trades": _int(d.get("trades")),
+                        "return_pct": _num(d.get("return_pct")), "max_drawdown_pct": _num(d.get("max_drawdown_pct")),
+                        "win_rate": _num(d.get("win_rate")), "open": None}
+    vv = f.get("verdict") if isinstance(f.get("verdict"), dict) else {}
+    v = {"state": vv.get("state") if vv.get("state") in _STATES else "unreadable",
+         "differing": _int(vv.get("differing")), "same": _int(vv.get("same")), "need": MIN_DIFFERING, "bar": BAR,
+         "gap": _num(vv.get("gap")), "candidate_r": _num(vv.get("candidate_r")) or 0.0,
+         "current_r": _num(vv.get("current_r")) or 0.0, "candidate_n": _int(vv.get("candidate_n")),
+         "current_n": _int(vv.get("current_n")), "size_differs": vv.get("size_differs") is True,
+         "bars": _int(vv.get("bars")) if vv.get("bars") is not None else None,
+         "timeframe": t.get("timeframe") if isinstance(t.get("timeframe"), str) and _NAME.fullmatch(t["timeframe"]) else None}
+    v["says"] = verdict_says(v)
+
+    def trade(x: Any) -> Optional[Dict]:
+        if not isinstance(x, dict) or x.get("side") not in ("long", "short"):
+            return None
+        return {"side": x["side"], "entry_ts": _num(x.get("entry_ts")),
+                "exit_ts": _num(x.get("exit_ts")),
+                "exit_reason": x.get("exit_reason") if isinstance(x.get("exit_reason"), str)
+                and _NAME.fullmatch(x["exit_reason"]) else "exit",
+                "r": _num(x.get("r")) or 0.0, "pnl_pct": _num(x.get("pnl_pct")) or 0.0}
+    dd = f.get("differing") if isinstance(f.get("differing"), dict) else {}
+    out = {"id": t["id"], "strategy": t["strategy"], "symbol": t["symbol"], "timeframe": v["timeframe"],
+           "since": t["since"], "status": t["status"], "costs": t["costs"], "changes": t.get("changes") or "",
+           "min_differing": MIN_DIFFERING, "bar": BAR, "bars": _int(f.get("bars")), "complete": f.get("complete") is not False,
+           "from_ts": _num(f.get("from_ts")), "current": sides["current"], "candidate": sides["candidate"],
+           "same_trades": _int(f.get("same_trades")), "verdict": v, "problem": None,
+           "differing": {k: [y for y in (trade(x) for x in (dd.get(k) or [])[:KEEP_TRADES]) if y]
+                         for k in ("current_only", "candidate_only")}}
+    out["says"] = _compose(out)
+    return out
+
+
+def _compose(c: Dict) -> str:
+    """The one-line summary of a comparison, from its numbers."""
+    cur, cand, v = c["current"], c["candidate"], c["verdict"]
+    says = (f"{c['strategy']} on {c['symbol']}, since {_day(c['since'])}: current {cur['short']} {_brief(cur)}; "
+            f"candidate {cand['short']} {_brief(cand)}. {c['same_trades']} trades alike, {v['differing']} differ. "
+            f"{v['says']}")
+    if c.get("complete") is False:
+        says += " The prices on hand do not reach back to the start, so both are scored from the oldest candle."
+    return says
 
 
 _cmp_cache: Dict[Tuple, Dict] = {}
@@ -449,22 +577,14 @@ def compare(trial: Dict, cfg: Optional[Dict] = None, candles: Optional[List[dict
         sides[label] = side
     same, cur_only, cand_only = match(closed["current"], closed["candidate"])
     size_differs = fingerprint._plain(cur.risk) != fingerprint._plain(cand.risk)
-    v = verdict([float(t.get("r") or 0.0) for t in cur_only], [float(t.get("r") or 0.0) for t in cand_only],
-                same, size_differs)
     bars = len(window)
+    v = verdict([float(t.get("r") or 0.0) for t in cur_only], [float(t.get("r") or 0.0) for t in cand_only],
+                same, size_differs, bars=bars, timeframe=trial.get("timeframe"))
     out = {**base, "bars": bars, "complete": complete, "from_ts": window[0]["ts"] if window else None,
            "current": sides["current"], "candidate": sides["candidate"], "same_trades": same,
            "differing": {"current_only": [_trade(t) for t in cur_only], "candidate_only": [_trade(t) for t in cand_only]},
            "verdict": v, "problem": None}
-    if bars < paper.MIN_BARS and v["state"] == "too_early":
-        out["verdict"] = {**v, "says": f"Too early to tell: {bars} {trial.get('timeframe') or ''} candles since it "
-                                       f"started, {len(cur_only) + len(cand_only)} of {MIN_DIFFERING} differing "
-                                       f"closed trades so far."}
-    out["says"] = (f"{name} on {symbol}, since {_day(trial['since'])}: current {sides['current']['short']} "
-                   f"{_brief(sides['current'])}; candidate {sides['candidate']['short']} {_brief(sides['candidate'])}. "
-                   f"{same} trades alike, {v['differing']} differ. {out['verdict']['says']}")
-    if not complete:
-        out["says"] += " The prices on hand do not reach back to the start, so both are scored from the oldest candle."
+    out["says"] = _compose(out)
     if len(_cmp_cache) > 128:
         _cmp_cache.clear()
     _cmp_cache[key] = out
@@ -540,12 +660,20 @@ def status(strategy: Optional[str] = None, symbol: Optional[str] = None, cfg: Op
 
 
 def brief(strategy: str, symbol: str) -> Optional[Dict]:
-    """What a card needs, read from the file only (no candles): an open trial and its two ids."""
-    t = open_for(strategy, symbol)
-    if not t:
+    """What a card needs, read from the file only (no candles): the open trial and its two ids, or
+    when none runs, how the last one ended (so the page knows there is a record to show)."""
+    items = load()
+    t = open_for(strategy, symbol, items)
+    if t:
+        return {"running": True, "id": t["id"], "since": t["since"],
+                "current": versions.short(t["current"]["fingerprint"]),
+                "candidate": versions.short(t["candidate"]["fingerprint"]), "changes": t.get("changes") or ""}
+    sym = (symbol or "").upper()
+    ended = [x for x in items if x["strategy"] == strategy and x["symbol"] == sym]
+    if not ended:
         return None
-    return {"id": t["id"], "since": t["since"], "current": versions.short(t["current"]["fingerprint"]),
-            "candidate": versions.short(t["candidate"]["fingerprint"]), "changes": t.get("changes") or ""}
+    return {"running": False, "id": ended[-1]["id"], "status": ended[-1]["status"],
+            "ended_at": ended[-1].get("ended_at")}
 
 
 # ------------------------------------------------------------------ end
@@ -561,8 +689,9 @@ def _lesson(t: Dict, cmp: Dict, outcome: str) -> Dict:
     word = {"better": "helped", "worse": "hurt", "no_clear_difference": "made no clear difference",
             "same": "changed no trade", "too_early": "was too early to judge"}.get(v.get("state"), "was not scored")
     num = lambda x: x if isinstance(x, (int, float)) and math.isfinite(x) else 0   # noqa: E731
-    text = (f"{plain(t['strategy'], 40)} on {plain(t['symbol'], 20)} {plain(t.get('timeframe') or '', 8)}: "
-            f"{plain(t.get('changes') or 'an edit', 90)} {word} on paper ({int(num(v.get('differing')))} differing "
+    tok = lambda x, w: x if isinstance(x, str) and _NAME.fullmatch(x) else w      # noqa: E731
+    text = (f"{tok(t['strategy'], 'a strategy')} on {tok(t['symbol'], 'a market')} {tok(t.get('timeframe'), '')}: "
+            f"{describe(t.get('change_items') or {})} {word} on paper ({int(num(v.get('differing')))} differing "
             f"trades, {num(v.get('candidate_r')):+g}R vs {num(v.get('current_r')):+g}R), {outcome}.")
     text = " ".join(text.split())[:240]
     about = "version trial"
