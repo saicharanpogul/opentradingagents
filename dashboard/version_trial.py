@@ -51,9 +51,13 @@ existing door for a new version on paper (``versions.switch``, with its confirm)
 live trading: live moves only by ``version-switch --venue``, with the checks of going live. Both
 offer one line for the lessons list (``lessons.py``); nothing is added unless someone adds it.
 """
+import json
 import math
 import os
+import re
+import shlex
 import time
+import unicodedata
 from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -68,6 +72,38 @@ BAR = 3.0
 KEEP_TRADES = 60
 EVENT = "version_trial"
 _STATUS = ("running", "kept", "dropped")
+
+
+# ------------------------------------------------------------------ plain text and commands
+
+#: What a summary or a lesson may hold. Everything else, from a strategy file or a hand edit,
+#: becomes a space: a later agent reads these, so a file must not be able to write prose into them.
+_NOT_PLAIN = re.compile(r"[^A-Za-z0-9 ._:;+\-=/%,()]")
+
+
+def plain(v: Any, limit: int) -> str:
+    """A short, plain form of a value: control and invisible characters and anything outside a
+    small set become spaces, runs of space collapse, and a long value is cut."""
+    text = v if isinstance(v, str) else json.dumps(v, sort_keys=True, default=str)
+    text = "".join(" " if unicodedata.category(c)[0] == "C" else c for c in text)
+    text = " ".join(_NOT_PLAIN.sub(" ", text).split())
+    return text if len(text) <= limit else text[:max(0, limit - 3)].rstrip() + "..."
+
+
+def command(*words: Any) -> str:
+    """A command line to show or to run, every word quoted for a POSIX shell (shlex.quote), so no
+    value can run anything. A plain word is left as it is, so the line still reads normally."""
+    return " ".join(shlex.quote(str(w)) for w in words)
+
+
+def summary(ch: Dict) -> str:
+    """What the candidate changed, for the record, the page and a lesson: setting names with their
+    old and new values, each short, and "code edited". Never the text of a file."""
+    parts = [f"{plain(x['setting'], 32)} {plain(x['old'], 24)} to {plain(x['new'], 24)}"
+             for x in (ch.get("settings") or [])]
+    if ch.get("code"):
+        parts.append("code edited")
+    return plain("; ".join(parts), 160) if parts else "nothing that changes what it does"
 
 
 class TrialRefused(ValueError):
@@ -99,7 +135,7 @@ def _clean(rec: Any) -> Optional[Dict]:
            "candidate": {"fingerprint": cand["fingerprint"], "paper_only": True},
            "costs": {"fee_bps": float(c.get("fee_bps") or 0.0), "slippage_bps": float(c.get("slippage_bps") or 0.0),
                      "label": c.get("label")},
-           "changes": rec.get("changes") if isinstance(rec.get("changes"), str) else "",
+           "changes": plain(rec.get("changes"), 160) if isinstance(rec.get("changes"), str) else "",
            "started_by": rec.get("started_by") if isinstance(rec.get("started_by"), dict) else {}}
     for k in ("ended_at", "outcome", "ended_by", "final", "lesson", "switch"):
         if k in rec:
@@ -189,8 +225,8 @@ def guard_switch(strategy: str, symbol: str, mode: str, fp_new: Optional[str],
         raise TrialRefused(
             f"A trial of version {versions.short(t['candidate']['fingerprint'])} against "
             f"{versions.short(t['current']['fingerprint'])} runs on {sym}, so paper keeps the version it compares "
-            f"against. End it first: opentradingagents version-trial end {strategy} --symbol {sym} --keep "
-            f"--confirm-switch (switches paper to the candidate) or --drop.", "trial_running")
+            f"against. End it first: {command('opentradingagents', 'version-trial', 'end', strategy, '--symbol', sym)} "
+            f"--keep --confirm-switch (switches paper to the candidate) or --drop.", "trial_running")
     if fp_new and fp_new == t["candidate"]["fingerprint"]:
         raise TrialRefused(
             f"Version {versions.short(fp_new)} is a paper-only candidate in a trial on {sym}: it cannot go live. "
@@ -218,23 +254,24 @@ def start(strategy: str, symbol: str, cfg: Optional[Dict] = None, tags: Optional
     cfg = cfg if cfg is not None else state.load_config()
     symbol = (symbol or "").upper()
     spec.get(strategy)   # a name that is not a strategy is refused with the usual words
-    hint = f"opentradingagents version-trial status {strategy} --symbol {symbol}"
+    hint = command("opentradingagents", "version-trial", "status", strategy, "--symbol", symbol)
     if open_for(strategy, symbol):
         raise TrialRefused(f"A trial already runs for {strategy} on {symbol}. See it with {hint}, or end it with "
-                           f"version-trial end {strategy} --symbol {symbol} --drop.", "already_running")
+                           f"{command('opentradingagents', 'version-trial', 'end', strategy, '--symbol', symbol)} "
+                           f"--drop.", "already_running")
     if not versions.enabled(cfg):
         raise TrialRefused("The version lock is off, so paper follows the files and there is no locked version "
                            "to compare with. Switch it on first: opentradingagents version-lock --on.", "lock_off")
     prow = versions.row_for(strategy, symbol, "paper")
     if prow is None:
         raise TrialRefused(f"{strategy} is not on paper on {symbol}, so there is no current version to compare "
-                           f"with. Start it on paper first: opentradingagents promote {strategy} --symbol {symbol}.",
+                           f"with. Start it on paper first: {command('opentradingagents', 'promote', strategy, '--symbol', symbol)}.",
                            "not_on_paper")
     r = versions.for_row(prow, cfg)
     cur = r["strategy"]
     if cur is None or not r["fingerprint"]:
         raise TrialRefused(f"{strategy} on {symbol}: {r['problem']}, so it cannot be compared. See "
-                           f"opentradingagents version-diff {strategy} --symbol {symbol}.", "current_unusable")
+                           f"{command('opentradingagents', 'version-diff', strategy, '--symbol', symbol)}.", "current_unusable")
     cur_fp = r["fingerprint"]
     for lr in deployments.for_strategy(strategy, symbol):
         if lr["mode"] == "live" and versions.follows(lr, cfg):
@@ -260,7 +297,7 @@ def start(strategy: str, symbol: str, cfg: Optional[Dict] = None, tags: Optional
     charged = costs_mod.charge(cfg, strategy, symbol)
     costs = {"fee_bps": float(charged["fee_bps"]), "slippage_bps": float(charged["slippage_bps"]),
              "label": charged.get("label")}
-    what = versions.changes(cur, cand)["says"]
+    what = summary(versions.changes(cur, cand))
     now = int(time.time())
     with versions.edit_lock():
         fp = versions.save(cand)
@@ -518,19 +555,20 @@ CONFIRM_KEEP = ("Keeping switches the paper row to the candidate, and its paper 
 
 
 def _lesson(t: Dict, cmp: Dict, outcome: str) -> Dict:
-    """One line offered for the lessons list. Plain text only: no ids, no quotes."""
+    """One line offered for the lessons list. Data, not prose: plain names, the short change summary
+    and the numbers, nothing taken whole from a file. The command quotes every value."""
     v = cmp.get("verdict") or {}
-    what = (t.get("changes") or "an edit").replace('"', "'")
-    if len(what) > 90:
-        what = what[:87].rstrip() + "..."
     word = {"better": "helped", "worse": "hurt", "no_clear_difference": "made no clear difference",
             "same": "changed no trade", "too_early": "was too early to judge"}.get(v.get("state"), "was not scored")
-    text = (f"{t['strategy']} on {t['symbol']} {t.get('timeframe') or ''}: {what} {word} on paper "
-            f"({v.get('differing', 0)} differing trades, {v.get('candidate_r', 0):+g}R vs {v.get('current_r', 0):+g}R); "
-            f"{outcome}.")
+    num = lambda x: x if isinstance(x, (int, float)) and math.isfinite(x) else 0   # noqa: E731
+    text = (f"{plain(t['strategy'], 40)} on {plain(t['symbol'], 20)} {plain(t.get('timeframe') or '', 8)}: "
+            f"{plain(t.get('changes') or 'an edit', 90)} {word} on paper ({int(num(v.get('differing')))} differing "
+            f"trades, {num(v.get('candidate_r')):+g}R vs {num(v.get('current_r')):+g}R), {outcome}.")
     text = " ".join(text.split())[:240]
-    return {"text": text, "about": "version trial",
-            "command": f'opentradingagents lessons --add "{text}" --about "version trial" --strategy {t["strategy"]}'}
+    about = "version trial"
+    return {"text": text, "about": about,
+            "command": command("opentradingagents", "lessons", "--add", text, "--about", about,
+                               "--strategy", t["strategy"])}
 
 
 def end(strategy: str, symbol: str, outcome: str, confirmed: bool = False, cfg: Optional[Dict] = None,
@@ -545,7 +583,7 @@ def end(strategy: str, symbol: str, outcome: str, confirmed: bool = False, cfg: 
     t = open_for(strategy, symbol)
     if t is None:
         raise TrialRefused(f"No trial runs for {strategy} on {symbol}. See the ones on record with "
-                           f"opentradingagents version-trial status {strategy}.", "no_trial")
+                           f"{command('opentradingagents', 'version-trial', 'status', strategy)}.", "no_trial")
     cmp = compare(t, cfg, candles)
     switched = None
     if outcome == "keep":
@@ -587,7 +625,7 @@ def end(strategy: str, symbol: str, outcome: str, confirmed: bool = False, cfg: 
     says = (f"Kept version {versions.short(t['candidate']['fingerprint'])}: paper runs it now and its paper record "
             f"starts again from now."
             + (f" Live at {', '.join(lives)} still runs {versions.short(t['current']['fingerprint'])}; move it with "
-               f"opentradingagents version-switch {strategy} --symbol {symbol} --venue <VENUE> --confirm-switch once "
+               f"{command('opentradingagents', 'version-switch', strategy, '--symbol', symbol)} --venue <VENUE> --confirm-switch once "
                f"paper is ready." if lives else "")
             if outcome == "keep" else
             f"Dropped version {versions.short(t['candidate']['fingerprint'])}. Nothing that runs changed.")
