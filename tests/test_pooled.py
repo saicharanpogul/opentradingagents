@@ -9,7 +9,7 @@ import textwrap
 import pytest
 
 from conftest import make_candles
-from dashboard import backtest, cli, data, deployments, pooled, ratelimit, reqbudget, state
+from dashboard import backtest, cli, data, deployments, fingerprint, pooled, ratelimit, reqbudget, state
 from dashboard import universes, variants
 
 DAY = 86_400_000
@@ -454,21 +454,26 @@ def test_cli_universe_strategy_keeps_its_symbols_path(make_strategy, monkeypatch
 
 def test_pooled_and_single_sharpes_do_not_mix_in_the_trial_variance(make_strategy):
     s = make_strategy()
+    fp = fingerprint.of(s)
     for sh in (1.0, 2.0, 3.0):
-        state.record_run(s.name, symbols=["AAA"], timeframe="1d", metrics={"sharpe": sh})
+        state.record_run(s.name, fingerprint=fp, symbols=["AAA"], timeframe="1d",
+                         metrics={"sharpe": sh})
     for sh in (5.0, 9.0):
-        state.record_run(s.name, symbols=["AAA", "BBB"], timeframe="1d", metrics={"sharpe": sh},
-                         pooled={"sizing": "equal_capital"})
+        state.record_run(s.name, fingerprint=fp, symbols=["AAA", "BBB"], timeframe="1d",
+                         metrics={"sharpe": sh}, pooled={"sizing": "equal_capital"})
 
     class A:
         trials = None
-    single = cli._trial_inputs(A, s)
-    pool = cli._trial_inputs(A, s, ["AAA", "BBB"])
-    assert single[3] == "3 recorded backtest Sharpes"
-    assert pool[3] == "2 recorded pooled backtest Sharpes"
-    assert single[1] != pool[1]
-    assert pool[0] == single[0]                       # the same list again is not a new try
-    assert cli._trial_inputs(A, s, ["AAA", "CCC"])[0] == single[0] + 1
+        param = None
+    single = cli._trial_inputs(A, s, fp, ["AAA"])
+    pool = cli._trial_inputs(A, s, fp, ["AAA", "BBB"], pooled_symbols=["AAA", "BBB"])
+    assert single["variance_source"] == "3 recorded backtest Sharpes"
+    assert pool["variance_source"] == "2 recorded pooled backtest Sharpes"
+    assert single["trial_variance"] != pool["trial_variance"]
+    # the same list again is not a new try; a different list of markets is one more
+    assert pool["trials"] == single["trials"]
+    assert cli._trial_inputs(A, s, fp, ["AAA", "CCC"],
+                             pooled_symbols=["AAA", "CCC"])["trials"] == single["trials"] + 1
 
 
 # ------------------------------------------------------------------ paper and signals refuse a universe strategy

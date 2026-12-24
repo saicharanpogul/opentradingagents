@@ -6,7 +6,7 @@ import textwrap
 import pytest
 
 from conftest import make_candles
-from dashboard import backtest, cli, pooled, state
+from dashboard import backtest, cli, fingerprint, pooled, state
 
 DAY = 86_400_000
 HOUR = 3_600_000
@@ -189,15 +189,17 @@ def test_trial_variance_reads_each_run_back_at_its_own_rate(daily_strategy):
 
     class A:
         trials = None
+        param = None
+    fp = fingerprint.of(s)
     state.record_run(s.name, symbols=["AAA"], timeframe="1d", metrics={"sharpe": 1.0})
     state.record_run(s.name, symbols=["AAA"], timeframe="1d", metrics={"sharpe": 2.0})
-    old = cli._trial_inputs(A, s)[1]
+    old = cli._trial_inputs(A, s, fp, ["AAA"])["trial_variance"]
     state.home().joinpath("runs.jsonl").unlink()
     state.record_run(s.name, symbols=["AAA"], timeframe="1d", bars_per_year=252.0,
                      metrics={"sharpe": 1.0 * math.sqrt(252 / 365)})
     state.record_run(s.name, symbols=["AAA"], timeframe="1d", bars_per_year=252.0,
                      metrics={"sharpe": 2.0 * math.sqrt(252 / 365)})
-    assert cli._trial_inputs(A, s)[1] == pytest.approx(old)
+    assert cli._trial_inputs(A, s, fp, ["AAA"])["trial_variance"] == pytest.approx(old)
 
 
 def test_the_cli_records_the_rate(daily_strategy, monkeypatch, capsys):

@@ -234,13 +234,27 @@ exactly equal to the base run is marked "no effect" and left out of the counts. 
 robustness check, not an optimiser; it never picks a best setting and never changes the verdict.
 Quote the plain sentence it adds to `says`.
 
-**Report the deflated figure, and never hide how many ideas you tried.** Every backtest now
-prints `deflated_sharpe` (0 to 1) and `trials`: the chance the edge is real once you account
-for how many ideas were tried, because a Sharpe just over 1.0 shows up by luck when you try
-enough. The default trial count is the distinct strategies already backtested; pass `--trials
-N` if you tried more than the tool can see. Quote the plain sentence it adds to `says`, for
-example "after 18 ideas tried, the chance this edge is real is about 62%". The verdict does
-not change unless the user sets `deflated_sharpe_min` in their rules.
+**Report the deflated figure with both counts, and never hide how many ideas you tried.**
+Every backtest prints `deflated_sharpe` (0 to 1): the chance the edge is real once you account
+for how many things were tried, because a Sharpe just over 1.0 shows up by luck when you try
+enough. The count has two honest ends, and the `deflated` block reports both:
+
+- the **strict** end (`trials_strict`) counts every distinct version on every distinct market,
+  over all strategies. A version is its code plus the settings that decide what it does, so an
+  edited `signal.py` is a new version even under the same `version:`, and running one idea on
+  several markets and keeping the best is counted as the choice it is. `deflated_sharpe` uses
+  this end.
+- the **lenient** end (`trials_lenient`) counts only the distinct strategies, treating all the
+  settings of one strategy as one idea. Its probability is `deflated_sharpe_lenient`.
+
+Report both. Quote the plain sentence in `says` as it is written, naming both, for example
+"40 tries (each version on each market) across 1 strategy: about 30%; counting only the 1
+strategy, about 70%". If the two are far apart, say so plainly: it means how you count the
+tries is what decides whether the result looks real, so do not quote only the kinder number.
+Pass `--trials N` to set the count by hand (it overrides both ends and the result says so). A
+re-run with other costs or more bars is not a new try; `--nearby` neighbours are never counted
+unless you later run one as a setting of its own. The verdict does not change unless the user
+sets `deflated_sharpe_min` in their rules, and that floor reads the strict end.
 
 ### Editing a strategy that already runs
 
@@ -284,16 +298,19 @@ only after the user said yes (see the main skill, "After you edit a strategy tha
 20% of bars is carved off and never touched while you iterate; the usual in/out-of-sample
 split runs on the rest. Look at the `holdout` block once, only after the idea is fixed: it is
 the one window your choices did not shape, so every look at it spends its power to surprise
-you.
-**Report how many variants you tried, and never hide them.** Each distinct set of
-parameters, code version, and market/timeframe you backtest is one variant. The dashboard
-counts them from the run history (`opentradingagents runs <strategy>` shows the count), and a
-pass that was the best of many tries is flagged as weaker evidence, because the more
-variants you try the more likely one clears the rules by luck alone. So keep every run (do
-not pass `--no-record` to bury a failed try), and when you report a pass, say plainly how
-many variants you tried on that market to get it. A pass on the first try is worth more than
-the best of twenty; presenting the best of twenty as if it were the first try is the one
-thing this feature exists to prevent.
+you. The run records that you looked, and says how many distinct versions of the strategy have
+now looked at an overlapping window ("3 versions have looked at this held-back window, so it is
+no longer unseen"). A second look by the same version is not a new look. Nothing is blocked; this is honesty, not
+a sealed exam. Quote that sentence when you report a holdout result.
+**Report how many versions you tried, and never hide them.** A variant is a distinct version
+on one market, where the version is the code plus the settings that decide what it does. The
+dashboard counts them from the run history (`opentradingagents runs <strategy>` shows the
+count and "version N of this strategy"), and a pass that was the best of many tries is flagged
+as weaker evidence, because the more you try the more likely one clears the rules by luck
+alone. So keep every run (do not pass `--no-record` to bury a failed try), and when you report
+a pass, say plainly which version it is and how many versions you tried to get it. A pass on
+the first try is worth more than the best of twenty; presenting the best of twenty as if it
+were the first try is the one thing this feature exists to prevent.
 
 ## After a result: sharpen one lesson
 

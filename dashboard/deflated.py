@@ -197,3 +197,36 @@ def sentence(dsr: float, n_trials: int) -> str:
                 f"about {pct}%.")
     return (f"After {n_trials} ideas tried, the chance this edge is real and not the "
             f"luckiest of {n_trials} is about {pct}%.")
+
+
+#: Two trial counts this far apart (in probability points) are called out, because then how you
+#: count the tries, strictly or leniently, is what decides whether the result looks real.
+GAP_POINTS = 15
+
+
+def two_ended_sentence(strict_prob: float, lenient_prob: float, versions: int,
+                       strategies: int, overridden: bool = False) -> str:
+    """One plain line reporting BOTH ends of the trial count for the ``says`` list.
+
+    The strict end counts every distinct version tried (and every market, since picking the
+    market that worked best is itself a choice made on the results); the lenient end counts
+    only the distinct strategies, treating near-identical settings of one strategy as one
+    idea. The deflated Sharpe uses the strict end, so that is the
+    probability named first.
+
+    ``versions`` is the strict count, ``strategies`` the lenient count. ``overridden`` is set
+    when ``--trials`` fixed the count by hand, in which case there is a single number to report.
+    """
+    sp, lp = round(strict_prob * 100), round(lenient_prob * 100)
+    if overridden:
+        return (f"With {versions} tries set by hand (--trials), the chance this edge is real "
+                f"(not the luckiest try) is about {sp}%.")
+    if versions <= 1:
+        return (f"With 1 idea tried, the chance this edge is real (Sharpe above zero) is "
+                f"about {sp}%.")
+    tail = (" The two ends are far apart, so how you count the tries matters here."
+            if abs(sp - lp) >= GAP_POINTS else "")
+    strat_word = "strategy" if strategies == 1 else "strategies"
+    return (f"{versions} tries (each version on each market) across {strategies} {strat_word}: "
+            f"the chance this edge is real (not the luckiest) is about {sp}%; counting only the "
+            f"{strategies} {strat_word}, about {lp}%.{tail}")

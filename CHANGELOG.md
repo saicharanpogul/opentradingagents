@@ -65,6 +65,30 @@ installed the plugin, so every release bumps it together with `dashboard/__init_
   Choosing a pause does not count as choosing your money limits. Not modelled in backtests.
 
 ### Changed
+- The deflated Sharpe now counts every try, not every strategy. The trial count used to be the
+  number of distinct strategies with a recorded backtest, so forty settings of one strategy
+  counted as one try and an edited `signal.py` under the same `version:` was not counted at all.
+  Each run now stores a `fingerprint` of its exact version (every `.py` file plus the settings
+  that decide what it does), and the count has two honest ends: the **strict** end counts every
+  distinct version on every distinct market, over all strategies (the same version run again
+  with other costs or more bars is not a new try, but running one idea on several markets and
+  keeping the best is, because that is a choice made on the results); the **lenient** end counts
+  only the distinct strategies. The `deflated` block reports both counts and the probability at
+  each (`deflated_sharpe` strict, `deflated_sharpe_lenient`), the `says` line names both, and the
+  backtest page shows the range. `--nearby` neighbours are never counted. Old runs with no
+  fingerprint fall back to strategy + version + params. **The pass rules, defaults and verdict
+  logic do not change**, and `deflated_sharpe_min` stays opt-in and off by default. But that
+  floor now reads the stricter count, so a user who has turned it on can see a run that used to
+  pass now fail, because the honest trial count is higher. Nothing running on paper or live
+  changes. `--trials N` still sets the count by hand and overrides both ends.
+- `backtest --holdout` now records that the held-back window was looked at, with its dates and
+  result, and says how many distinct versions of the strategy have now looked at an overlapping
+  window ("3 versions have looked at this held-back window, so it is no longer unseen"). A second look by the same
+  version is not a new look. Nothing is blocked; this is honesty, not a sealed exam.
+- The "how many tries" counter (`variants.py`, the per-strategy variant count and its
+  best-of-N warning) now uses the same fingerprint, so an edited `signal.py` counts as a new
+  version and a re-run with other costs does not. It also reports "version N of this strategy"
+  and how many versions have been tried in all.
 - A strategy card now says which saved run its numbers come from and whether that run charged
   costs. One quiet line under the figures reads, for example, "Try 1 of 2 · best with costs ·
   costs 4.5 + 3 bps", or "Latest try · no costs charged" in amber, or "costs not recorded" for an

@@ -397,25 +397,39 @@ function edgeReal(r){
     ${bh}${be}${bl}${nb}`;
 }
 
-/** Multiple testing made visible: how many distinct variants (params, code version, market)
- *  this market was the best of, and - on a pass after many tries - a plain caution that a
- *  pass after many tries is weaker evidence. Report-only: it never changes the verdict. */
+/** Multiple testing made visible, as a row of number tiles like the headline metrics: how many
+ *  versions were tried (and which one this is), how many tries on this market, and the chance the
+ *  edge is real at the strict count the deflated Sharpe uses (with the lenient count in the sub).
+ *  Every definition is in a short hover. On a pass after many tries one amber line is added.
+ *  Report-only: it never changes the verdict. */
 function variantsCard(r){
-  const v = r.variants || {};
+  const v = r.variants || {}, d = r.deflated || {};
   const tried = v.on_market_tried || 0;
-  if (tried <= 1 && !v.warn) return "";          // nothing worth a card on the first variant
+  const twoCounts = isNum(d.deflated_sharpe) && isNum(d.deflated_sharpe_lenient)
+    && isNum(d.trials_strict) && isNum(d.trials_lenient);
+  const hasVersion = isNum(v.this_version) && isNum(v.versions_tried);
+  // nothing worth a card on a first lone try with no luck figures to show
+  if (tried <= 1 && !v.warn && !twoCounts && !(hasVersion && v.versions_tried > 1)) return "";
   const head = `<div class="dhead"><h2>How many tries</h2>
       ${v.warn ? `<span class="dtag warn">best of ${tried}</span>`
-               : `<span class="dnote">${tried} variants on this market</span>`}</div>`;
-  const body = v.warn
-    ? `<div class="dbody"><p class="cxsay warn" style="margin:0 0 8px">${esc(v.warning || "")}.</p>
-        ${v.note ? `<p class="dnote">${esc(v.note)}</p>` : ""}
-        <p class="dnote">A variant is a distinct set of parameters, code version, and
-          market/timeframe. ${v.on_market_passed || 0} of the ${tried} tried on this market passed.</p></div>`
-    : `<div class="dbody"><p class="dnote">${tried} distinct variants tried on this market so far
-        (${v.on_market_passed || 0} passed). A variant is a distinct set of parameters, code version,
-        and market/timeframe; re-running an unchanged one is not a new try.</p></div>`;
-  return `<div class="dcard">${head}${body}</div>`;
+               : hasVersion ? "" : `<span class="dnote">${tried} variants on this market</span>`}</div>`;
+  const tile = (label, big, sub, tip) =>
+    `<div class="btv-tile"><div class="btv-tl${tip ? " jar" : ""}"${tip ? ` data-tip="${esc(tip)}"` : ""}>${esc(label)}</div>`
+    + `<div class="btv-tb">${esc(big)}</div><div class="btv-ts">${esc(sub)}</div></div>`;
+  const pct = x => Math.round(x * 100) + "%";
+  const cells = [];
+  if (hasVersion)
+    cells.push(tile("Versions tried", String(v.versions_tried), `this is number ${v.this_version}`,
+      "A version is the strategy code plus the settings that decide what it does. An edited signal.py is a new version even under the same version number; a re-run with other costs or more bars is not."));
+  if (tried >= 1)
+    cells.push(tile("Tries on this market", String(tried), `${v.on_market_passed || 0} passed`,
+      "A try is one version on one market. Re-running an unchanged one is not a new try; the same version on another market is a new try."));
+  if (twoCounts)
+    cells.push(tile("Chance it is real", pct(d.deflated_sharpe), `${pct(d.deflated_sharpe_lenient)} if only strategies count`,
+      `Strict: every version on every market is a try (${d.trials_strict} here), the count the deflated Sharpe uses. Lenient: only the ${d.trials_lenient} distinct strategies are tries.`));
+  const tiles = cells.length ? `<div class="htiles">${cells.join("")}</div>` : "";
+  const warnLine = v.warn ? `<p class="cxsay warn" style="margin:12px 0 0">${esc(v.warning || "")}.</p>` : "";
+  return `<div class="dcard">${head}<div class="dbody">${tiles}${warnLine}</div></div>`;
 }
 
 /** Walk-forward: the same fixed rule run on several later blocks, each after an embargo gap.
