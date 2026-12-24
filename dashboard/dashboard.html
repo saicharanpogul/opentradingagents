@@ -2832,12 +2832,13 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
 .vt-line:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
 .vt .dhead .dtag{margin-left:auto}
 .vt .dbody{padding:14px 18px 16px}
-.vt-tab{width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed}
+.vt-tab{width:100%;max-width:560px;border-collapse:collapse;font-size:13px;table-layout:fixed}
 .vt-tab th,.vt-tab td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left}
 .vt-tab thead th{font-size:11px;font-weight:600;color:var(--text-3)}
 .vt-tab th[scope=row]{font-weight:500;color:var(--text-2);width:34%}
 .vt-tab .num{text-align:right;font-family:var(--num);font-variant-numeric:tabular-nums}
 .vt-tab td.up{color:var(--up)}.vt-tab td.down{color:var(--down)}
+.vt-tab tbody tr:last-child>*{border-bottom:0}
 .vt-id{display:block;font-family:var(--num);font-weight:500;color:var(--text-3);font-size:10.5px}
 .vt-k{cursor:help}
 .vt-foot{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:11.5px;color:var(--text-3);margin:10px 0 0}
@@ -2849,6 +2850,7 @@ a.wline:hover .mxgo,a.wline:focus-visible .mxgo{opacity:1;transform:none}
 .vt-lt{flex:1;min-width:0;overflow-wrap:anywhere}
 .vt-small{height:30px;padding:0 11px;font-size:12px;flex:none}
 .vt-empty .dbtn{margin-top:2px}
+.vt-again{margin-top:10px}
 @media (max-width:560px){.vt .dbody{padding:12px 12px 14px}.vt-tab{font-size:12px}.vt-tab th,.vt-tab td{padding:6px 4px}
   .vt-acts .dbtn{flex:1 1 0}.vt-lesson{flex-direction:column;align-items:stretch}}
 /* the News check card on a strategy's own page */

@@ -68,7 +68,7 @@ function vtRows(c){
 }
 function vtVerdictTag(v){
   const [w, tone] = VT_WORD[(v || {}).state] || ["not scored", ""];
-  const kv = [["Differ", `${isNum(v && v.differing) ? v.differing : 0} of ${isNum(v && v.need) ? v.need : 20} needed`],
+  const kv = [["Differ", `${isNum(v && v.differing) ? v.differing : 0} (${isNum(v && v.need) ? v.need : 20} needed)`],
               ["Gap", isNum(v && v.gap) ? `${Math.abs(v.gap).toFixed(1)}x noise` : DASH],
               ["Bar", `${isNum(v && v.bar) ? v.bar : 3}x noise`]];
   return `<span class="dtag ${tone} has-tip tip-r" tabindex="0">${esc(w)}<span class="htip" role="tooltip"><span class="tip-h">The rule</span>`
@@ -108,7 +108,7 @@ export function vtTrialPanel(strategy, symbol){
     return wrap(`<p class="vl-p">Last trial <b>${esc(last.status || "")}</b> on ${esc(vtDay(last.ended_at))}. ${esc(v.says || "")}</p>`
       + vtTable(last) + vtFoot(last)
       + (lz.text ? `<div class="vt-lesson"><span class="vt-lt">${esc(lz.text)}</span><button class="dbtn vt-small" data-vtlesson="${esc(k)}"${st.lessonDone ? " disabled" : ""}>${st.lessonDone ? "Added" : "Add as lesson"}</button></div>` : "")
-      + (edited ? `<button class="dbtn vt-small" data-vtstart="${esc(k)}"${st.busy ? " disabled" : ""}>Start a new one</button>` : ""), vtVerdictTag(v));
+      + (edited ? `<button class="dbtn vt-small vt-again" data-vtstart="${esc(k)}"${st.busy ? " disabled" : ""}>Start a new one</button>` : ""), vtVerdictTag(v));
   }
   const v = run.verdict || {};
   const notes = (run.notes || []).map(n => `<p class="vl-p vt-note">${esc(n)}</p>`).join("");

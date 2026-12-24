@@ -100,5 +100,5 @@ def test_each_state_of_the_panel_and_the_card_line(tmp_path):
 
 def test_the_panel_fits_a_phone():
     css = PAGE.read_text()
-    assert ".vt-tab{width:100%" in css and "table-layout:fixed" in css
+    assert ".vt-tab{width:100%;max-width:560px" in css and "table-layout:fixed" in css
     assert "@media (max-width:560px){.vt .dbody" in css
